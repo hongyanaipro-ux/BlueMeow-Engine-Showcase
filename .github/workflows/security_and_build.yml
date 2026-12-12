@@ -1,0 +1,70 @@
+name: Security Scan & Cross-Platform Build
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+jobs:
+  secret-and-blacklist-scan:
+    name: Gitleaks & Hygiene Gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run Gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Scan for hardcoded secrets & private network literals
+        run: |
+          if git grep -n -i -E "(192\.168\.[0-9]+\.[0-9]+|10\.[0-9]+\.[0-9]+\.[0-9]+|172\.(1[6-9]|2[0-9]|3[01])\.[0-9]+\.[0-9]+|hf_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|sk-[A-Za-z0-9]{20,}|BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY)" -- .; then
+            echo "::error::Forbidden secret or private network literal detected!"
+            exit 1
+          fi
+          echo "Security hygiene scan passed (0 hits)."
+
+  windows-release-build:
+    name: Windows Release Build & Minimal Sandbox
+    runs-on: windows-latest
+    needs: secret-and-blacklist-scan
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure CMake
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build All Targets
+        run: cmake --build build --config Release -j
+
+      - name: Run Minimal Sandbox
+        run: .\build\Release\minimal_sandbox.exe
+
+  android-arm64-check:
+    name: Android ARM64 Compile Check
+    runs-on: ubuntu-latest
+    needs: secret-and-blacklist-scan
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure & Build (arm64-v8a / API 31)
+        run: |
+          NDK_PATH="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT}}}"
+          if [ -z "$NDK_PATH" ]; then
+            echo "::error::Android NDK not found."
+            exit 1
+          fi
+          cmake -S . -B build_android \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK_PATH/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-31 \
+            -DANDROID_STL=c++_shared \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build build_android -j --target bluemeow_showcase_core bluemeow_showcase_glass bluemeow_showcase_audio

@@ -1,0 +1,285 @@
+#ifndef VMA_IMPLEMENTATION
+#define VMA_IMPLEMENTATION
+#endif
+#include "rhi/vulkan/memory/VmaAllocatorPool.hpp"
+
+#include <cstdio>
+
+namespace bluemeow::Rhi::Vulkan {
+
+VmaAllocatorPool::~VmaAllocatorPool() {
+    Shutdown();
+}
+
+bool VmaAllocatorPool::Initialize(const VulkanLoader& loader, const VmaPoolConfig& config) {
+    if (allocator_ != VK_NULL_HANDLE) {
+        return true;
+    }
+    device_ = loader.GetDevice();
+    if (device_ == VK_NULL_HANDLE || loader.GetInstance() == VK_NULL_HANDLE ||
+        loader.GetPhysicalDevice() == VK_NULL_HANDLE) {
+        return false;
+    }
+    config_ = config;
+
+    // Check if physical device supports LAZILY_ALLOCATED_BIT (typical on mobile TBDR)
+    VkPhysicalDeviceMemoryProperties mem_props{};
+    vkGetPhysicalDeviceMemoryProperties(loader.GetPhysicalDevice(), &mem_props);
+    for (uint32_t i = 0; i < mem_props.memoryTypeCount; ++i) {
+        if (mem_props.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT) {
+            has_lazily_allocated_ = true;
+            break;
+        }
+    }
+
+    VmaVulkanFunctions vma_funcs{};
+    vma_funcs.vkGetInstanceProcAddr = vkGetInstanceProcAddr;
+    vma_funcs.vkGetDeviceProcAddr = vkGetDeviceProcAddr;
+
+    VmaAllocatorCreateInfo alloc_ci{};
+    alloc_ci.vulkanApiVersion = loader.GetCapabilities().api_version;
+    alloc_ci.physicalDevice = loader.GetPhysicalDevice();
+    alloc_ci.device = device_;
+    alloc_ci.instance = loader.GetInstance();
+    alloc_ci.pVulkanFunctions = &vma_funcs;
+
+    if (vmaCreateAllocator(&alloc_ci, &allocator_) != VK_SUCCESS) {
+        std::fprintf(stderr, "[VmaAllocatorPool] vmaCreateAllocator failed.\n");
+        return false;
+    }
+
+    // Create PersistentPool
+    {
+        VmaAllocationCreateInfo sample_ai{};
+        sample_ai.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+        uint32_t mem_type_idx = 0;
+        VkBufferCreateInfo dummy_buf{};
+        dummy_buf.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+        dummy_buf.size = 4096;
+        dummy_buf.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
+        if (vmaFindMemoryTypeIndexForBufferInfo(allocator_, &dummy_buf, &sample_ai, &mem_type_idx) == VK_SUCCESS) {
+            VmaPoolCreateInfo pool_ci{};
+            pool_ci.memoryTypeIndex = mem_type_idx;
+            pool_ci.blockSize = 32ull * 1024ull * 1024ull;
+            vmaCreatePool(allocator_, &pool_ci, &persistent_pool_);
+
+            if (config_.streaming_budget_bytes > 0) {
+                pool_ci.blockSize = 32ull * 1024ull * 1024ull;
+                pool_ci.maxBlockCount = static_cast<size_t>(
+                    (config_.streaming_budget_bytes + pool_ci.blockSize - 1) / pool_ci.blockSize);
+                vmaCreatePool(allocator_, &pool_ci, &streaming_pool_);
+            }
+
+            VmaPoolCreateInfo trans_ci{};
+            trans_ci.memoryTypeIndex = mem_type_idx;
+            trans_ci.flags = VMA_POOL_CREATE_IGNORE_BUFFER_IMAGE_GRANULARITY_BIT;
+            trans_ci.blockSize = config_.transient_block_bytes;
+            vmaCreatePool(allocator_, &trans_ci, &transient_pool_);
+        }
+    }
+
+    return true;
+}
+
+void VmaAllocatorPool::Shutdown() {
+    if (transient_pool_ != VK_NULL_HANDLE) {
+        vmaDestroyPool(allocator_, transient_pool_);
+        transient_pool_ = VK_NULL_HANDLE;
+    }
+    if (streaming_pool_ != VK_NULL_HANDLE) {
+        vmaDestroyPool(allocator_, streaming_pool_);
+        streaming_pool_ = VK_NULL_HANDLE;
+    }
+    if (persistent_pool_ != VK_NULL_HANDLE) {
+        vmaDestroyPool(allocator_, persistent_pool_);
+        persistent_pool_ = VK_NULL_HANDLE;
+    }
+    if (allocator_ != VK_NULL_HANDLE) {
+        vmaDestroyAllocator(allocator_);
+        allocator_ = VK_NULL_HANDLE;
+    }
+    device_ = VK_NULL_HANDLE;
+    streaming_used_bytes_.store(0, std::memory_order_relaxed);
+}
+
+VmaPool VmaAllocatorPool::GetPoolHandle(VmaPoolKind kind) const noexcept {
+    switch (kind) {
+    case VmaPoolKind::Persistent: return persistent_pool_;
+    case VmaPoolKind::Streaming: return streaming_pool_;
+    case VmaPoolKind::TransientAlias: return transient_pool_;
+    }
+    return VK_NULL_HANDLE;
+}
+
+bool VmaAllocatorPool::CreateImage(VmaPoolKind pool,
+                                   const VkImageCreateInfo& img_ci,
+                                   AllocatedImage& out_img) {
+    if (allocator_ == VK_NULL_HANDLE) {
+        return false;
+    }
+    VmaAllocationCreateInfo ai{};
+    ai.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+    ai.pool = GetPoolHandle(pool);
+    VmaAllocationInfo alloc_info{};
+    if (vmaCreateImage(allocator_, &img_ci, &ai, &out_img.image, &out_img.allocation, &alloc_info) != VK_SUCCESS) {
+        return false;
+    }
+    out_img.size_bytes = alloc_info.size;
+    out_img.alias_offset = 0;
+    out_img.is_aliased = false;
+    out_img.pool_kind = pool;
+    if (pool == VmaPoolKind::Streaming) {
+        VkDeviceSize cur = streaming_used_bytes_.load(std::memory_order_relaxed);
+        for (;;) {
+            if (alloc_info.size > config_.streaming_budget_bytes ||
+                cur > config_.streaming_budget_bytes - alloc_info.size) {
+                vmaDestroyImage(allocator_, out_img.image, out_img.allocation);
+                out_img = {};
+                return false;
+            }
+            if (streaming_used_bytes_.compare_exchange_weak(
+                    cur, cur + alloc_info.size, std::memory_order_acq_rel, std::memory_order_relaxed)) {
+                break;
+            }
+        }
+    }
+    return true;
+}
+
+void VmaAllocatorPool::DestroyImage(AllocatedImage& img) {
+    if (img.view != VK_NULL_HANDLE && device_ != VK_NULL_HANDLE) {
+        vkDestroyImageView(device_, img.view, nullptr);
+        img.view = VK_NULL_HANDLE;
+    }
+    if (img.is_aliased) {
+        if (img.image != VK_NULL_HANDLE && device_ != VK_NULL_HANDLE) {
+            vkDestroyImage(device_, img.image, nullptr);
+        }
+        img.image = VK_NULL_HANDLE;
+        img.allocation = VK_NULL_HANDLE;
+    } else if (img.image != VK_NULL_HANDLE && allocator_ != VK_NULL_HANDLE) {
+        vmaDestroyImage(allocator_, img.image, img.allocation);
+        img.image = VK_NULL_HANDLE;
+        img.allocation = VK_NULL_HANDLE;
+    }
+    if (!img.is_aliased && img.pool_kind == VmaPoolKind::Streaming && img.size_bytes > 0) {
+        VkDeviceSize cur = streaming_used_bytes_.load(std::memory_order_relaxed);
+        while (cur > 0) {
+            const VkDeviceSize next = (cur > img.size_bytes) ? (cur - img.size_bytes) : 0;
+            if (streaming_used_bytes_.compare_exchange_weak(
+                    cur, next, std::memory_order_acq_rel, std::memory_order_relaxed)) {
+                break;
+            }
+        }
+    }
+    img.size_bytes = 0;
+    img.alias_offset = 0;
+    img.is_aliased = false;
+    img.pool_kind = VmaPoolKind::Persistent;
+}
+
+bool VmaAllocatorPool::CreateBuffer(VmaPoolKind pool,
+                                    const VkBufferCreateInfo& buf_ci,
+                                    VmaMemoryUsage usage,
+                                    AllocatedBuffer& out_buf) {
+    if (allocator_ == VK_NULL_HANDLE) {
+        return false;
+    }
+    VmaAllocationCreateInfo ai{};
+    ai.usage = usage;
+    ai.pool = (usage == VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE) ? GetPoolHandle(pool) : VK_NULL_HANDLE;
+    VmaAllocationInfo alloc_info{};
+    if (vmaCreateBuffer(allocator_, &buf_ci, &ai, &out_buf.buffer, &out_buf.allocation, &alloc_info) != VK_SUCCESS) {
+        return false;
+    }
+    out_buf.size_bytes = alloc_info.size;
+    out_buf.alias_offset = 0;
+    out_buf.is_aliased = false;
+    return true;
+}
+
+void VmaAllocatorPool::DestroyBuffer(AllocatedBuffer& buf) {
+    if (buf.is_aliased) {
+        if (buf.buffer != VK_NULL_HANDLE && device_ != VK_NULL_HANDLE) {
+            vkDestroyBuffer(device_, buf.buffer, nullptr);
+        }
+        buf.buffer = VK_NULL_HANDLE;
+        buf.allocation = VK_NULL_HANDLE;
+    } else if (buf.buffer != VK_NULL_HANDLE && allocator_ != VK_NULL_HANDLE) {
+        vmaDestroyBuffer(allocator_, buf.buffer, buf.allocation);
+        buf.buffer = VK_NULL_HANDLE;
+        buf.allocation = VK_NULL_HANDLE;
+    }
+    buf.size_bytes = 0;
+    buf.alias_offset = 0;
+    buf.is_aliased = false;
+}
+
+VmaAllocation VmaAllocatorPool::AllocateTransientBackingBlock(VkDeviceSize total_bytes,
+                                                              uint32_t memory_type_bits) {
+    if (allocator_ == VK_NULL_HANDLE || total_bytes == 0) {
+        return VK_NULL_HANDLE;
+    }
+    VkMemoryRequirements mem_reqs{};
+    mem_reqs.size = total_bytes;
+    mem_reqs.alignment = 65536;
+    mem_reqs.memoryTypeBits = memory_type_bits;
+
+    VmaAllocationCreateInfo ai{};
+    ai.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+    ai.flags = VMA_ALLOCATION_CREATE_CAN_ALIAS_BIT;
+    ai.pool = transient_pool_;
+
+    VmaAllocation block = VK_NULL_HANDLE;
+    if (vmaAllocateMemory(allocator_, &mem_reqs, &ai, &block, nullptr) != VK_SUCCESS) {
+        return VK_NULL_HANDLE;
+    }
+    return block;
+}
+
+void VmaAllocatorPool::FreeTransientBackingBlock(VmaAllocation& block) {
+    if (block != VK_NULL_HANDLE && allocator_ != VK_NULL_HANDLE) {
+        vmaFreeMemory(allocator_, block);
+        block = VK_NULL_HANDLE;
+    }
+}
+
+bool VmaAllocatorPool::CreateAliasedImage(VmaAllocation backing_block,
+                                          VkDeviceSize offset_in_block,
+                                          const VkImageCreateInfo& img_ci,
+                                          AllocatedImage& out_img) {
+    if (allocator_ == VK_NULL_HANDLE || backing_block == VK_NULL_HANDLE) {
+        return false;
+    }
+    if (vmaCreateAliasingImage2(allocator_, backing_block, offset_in_block, &img_ci, &out_img.image) != VK_SUCCESS) {
+        return false;
+    }
+    VkMemoryRequirements req{};
+    vkGetImageMemoryRequirements(device_, out_img.image, &req);
+    out_img.allocation = backing_block;
+    out_img.size_bytes = req.size;
+    out_img.alias_offset = offset_in_block;
+    out_img.is_aliased = true;
+    return true;
+}
+
+bool VmaAllocatorPool::CreateAliasedBuffer(VmaAllocation backing_block,
+                                           VkDeviceSize offset_in_block,
+                                           const VkBufferCreateInfo& buf_ci,
+                                           AllocatedBuffer& out_buf) {
+    if (allocator_ == VK_NULL_HANDLE || backing_block == VK_NULL_HANDLE) {
+        return false;
+    }
+    if (vmaCreateAliasingBuffer2(allocator_, backing_block, offset_in_block, &buf_ci, &out_buf.buffer) != VK_SUCCESS) {
+        return false;
+    }
+    VkMemoryRequirements req{};
+    vkGetBufferMemoryRequirements(device_, out_buf.buffer, &req);
+    out_buf.allocation = backing_block;
+    out_buf.size_bytes = req.size;
+    out_buf.alias_offset = offset_in_block;
+    out_buf.is_aliased = true;
+    return true;
+}
+
+} // namespace bluemeow::Rhi::Vulkan
