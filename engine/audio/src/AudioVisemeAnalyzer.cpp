@@ -50,15 +50,16 @@ void AudioVisemeAnalyzer::FeedPcmChunk(std::span<const float> pcm_samples) {
     {
         std::lock_guard<std::mutex> lock(data_mutex_);
 
-        // 1. Calculate RMS Energy of current chunk
-        float sum_sq = 0.0f;
+        // 1. Calculate RMS Energy of current chunk (accumulate in double to avoid float overflow to Inf/NaN)
+        double sum_sq = 0.0;
         for (float raw_s : pcm_samples) {
-            const float s = std::isfinite(raw_s) ? raw_s : 0.0f;
-            sum_sq += s * s;
+            const float s = std::isfinite(raw_s) ? std::clamp(raw_s, -1.0e6f, 1.0e6f) : 0.0f;
+            sum_sq += static_cast<double>(s) * static_cast<double>(s);
             ring_buffer_[write_pos_] = s;
             write_pos_ = (write_pos_ + 1) % fft_size_;
         }
-        const float rms = std::sqrt(sum_sq / static_cast<float>(pcm_samples.size()));
+        double raw_rms = std::sqrt(sum_sq / static_cast<double>(pcm_samples.size()));
+        const float rms = std::isfinite(raw_rms) ? static_cast<float>(raw_rms) : 0.0f;
         current_rms_.store(rms, std::memory_order_relaxed);
 
         // 2. Windowed Ring Read (split into 2 contiguous ranges to avoid per-element modulo)
@@ -114,8 +115,13 @@ void AudioVisemeAnalyzer::ComputeFftAndVowels(std::span<const float> windowed_sa
     // If F2 is much stronger than F1 -> flat /i/ or /e/ (form < 0)
     // If F1 is strong and F2 is weaker -> round /o/ or /u/ (form > 0)
     float balance = 0.0f;
-    if (f1_energy + f2_energy > 0.0001f) {
-        balance = (f1_energy - f2_energy) / (f1_energy + f2_energy);
+    const float total_energy = f1_energy + f2_energy;
+    if (std::isfinite(f1_energy) && std::isfinite(f2_energy) && std::isfinite(total_energy) &&
+        total_energy > 0.0001f) {
+        balance = (f1_energy - f2_energy) / total_energy;
+        if (!std::isfinite(balance)) {
+            balance = 0.0f;
+        }
     }
 
     float form = std::clamp(balance * 1.5f, -1.0f, 1.0f);

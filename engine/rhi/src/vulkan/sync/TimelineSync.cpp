@@ -128,6 +128,7 @@ VkResult TimelineQueueSync::Submit(QueueTimelineKind kind,
 void ComputeTimeSlicer::BeginJob(const ComputeJobDesc& desc) noexcept {
     job_ = desc;
     completed_groups_x_ = 0;
+    last_slice_groups_x_ = 0;
     slices_executed_ = 0;
     ms_per_group_ = (desc.total_groups_x > 0 && desc.estimated_total_ms > 0.0)
                         ? (desc.estimated_total_ms / static_cast<double>(desc.total_groups_x))
@@ -145,9 +146,11 @@ uint32_t ComputeTimeSlicer::ExecuteFrameSlice(VkCommandBuffer cmd,
     if (IsJobComplete()) {
         return 0;
     }
-    if (observed_last_slice_ms > 0.0 && slices_executed_ > 0) {
+    if (observed_last_slice_ms > 0.0 && last_slice_groups_x_ > 0) {
         // Exponential moving average update of per-group cost
-        ms_per_group_ = 0.5 * ms_per_group_ + 0.5 * observed_last_slice_ms;
+        const double observed_ms_per_group =
+            observed_last_slice_ms / static_cast<double>(last_slice_groups_x_);
+        ms_per_group_ = 0.5 * ms_per_group_ + 0.5 * observed_ms_per_group;
     }
 
     const uint32_t remaining = job_.total_groups_x - completed_groups_x_;
@@ -167,6 +170,7 @@ uint32_t ComputeTimeSlicer::ExecuteFrameSlice(VkCommandBuffer cmd,
         dispatch_fn(cmd, completed_groups_x_, slice_count, job_.groups_y, job_.groups_z);
     }
     completed_groups_x_ += slice_count;
+    last_slice_groups_x_ = slice_count;
     ++slices_executed_;
     return slice_count;
 }

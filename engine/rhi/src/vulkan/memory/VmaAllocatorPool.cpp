@@ -4,6 +4,7 @@
 #include "rhi/vulkan/memory/VmaAllocatorPool.hpp"
 
 #include <cstdio>
+#include <limits>
 
 namespace bluemeow::Rhi::Vulkan {
 
@@ -65,8 +66,11 @@ bool VmaAllocatorPool::Initialize(const VulkanLoader& loader, const VmaPoolConfi
 
             if (config_.streaming_budget_bytes > 0) {
                 pool_ci.blockSize = 32ull * 1024ull * 1024ull;
-                pool_ci.maxBlockCount = static_cast<size_t>(
-                    (config_.streaming_budget_bytes + pool_ci.blockSize - 1) / pool_ci.blockSize);
+                const VkDeviceSize blocks =
+                    (config_.streaming_budget_bytes / pool_ci.blockSize) +
+                    ((config_.streaming_budget_bytes % pool_ci.blockSize) != 0 ? 1ull : 0ull);
+                const VkDeviceSize max_sz = static_cast<VkDeviceSize>(std::numeric_limits<size_t>::max());
+                pool_ci.maxBlockCount = static_cast<size_t>(blocks > max_sz ? max_sz : blocks);
                 vmaCreatePool(allocator_, &pool_ci, &streaming_pool_);
             }
 
@@ -99,6 +103,7 @@ void VmaAllocatorPool::Shutdown() {
         allocator_ = VK_NULL_HANDLE;
     }
     device_ = VK_NULL_HANDLE;
+    has_lazily_allocated_ = false;
     streaming_used_bytes_.store(0, std::memory_order_relaxed);
 }
 
@@ -151,9 +156,11 @@ void VmaAllocatorPool::DestroyImage(AllocatedImage& img) {
         vkDestroyImageView(device_, img.view, nullptr);
         img.view = VK_NULL_HANDLE;
     }
+    bool was_live = false;
     if (img.is_aliased) {
         if (img.image != VK_NULL_HANDLE && device_ != VK_NULL_HANDLE) {
             vkDestroyImage(device_, img.image, nullptr);
+            was_live = true;
         }
         img.image = VK_NULL_HANDLE;
         img.allocation = VK_NULL_HANDLE;
@@ -161,8 +168,9 @@ void VmaAllocatorPool::DestroyImage(AllocatedImage& img) {
         vmaDestroyImage(allocator_, img.image, img.allocation);
         img.image = VK_NULL_HANDLE;
         img.allocation = VK_NULL_HANDLE;
+        was_live = true;
     }
-    if (!img.is_aliased && img.pool_kind == VmaPoolKind::Streaming && img.size_bytes > 0) {
+    if (was_live && !img.is_aliased && img.pool_kind == VmaPoolKind::Streaming && img.size_bytes > 0) {
         VkDeviceSize cur = streaming_used_bytes_.load(std::memory_order_relaxed);
         while (cur > 0) {
             const VkDeviceSize next = (cur > img.size_bytes) ? (cur - img.size_bytes) : 0;
@@ -248,18 +256,35 @@ bool VmaAllocatorPool::CreateAliasedImage(VmaAllocation backing_block,
                                           VkDeviceSize offset_in_block,
                                           const VkImageCreateInfo& img_ci,
                                           AllocatedImage& out_img) {
+    out_img = {};
     if (allocator_ == VK_NULL_HANDLE || backing_block == VK_NULL_HANDLE) {
         return false;
     }
-    if (vmaCreateAliasingImage2(allocator_, backing_block, offset_in_block, &img_ci, &out_img.image) != VK_SUCCESS) {
+    VmaAllocationInfo block_info{};
+    vmaGetAllocationInfo(allocator_, backing_block, &block_info);
+    if (offset_in_block >= block_info.size) {
+        return false;
+    }
+    VkImage image = VK_NULL_HANDLE;
+    if (vkCreateImage(device_, &img_ci, nullptr, &image) != VK_SUCCESS) {
         return false;
     }
     VkMemoryRequirements req{};
-    vkGetImageMemoryRequirements(device_, out_img.image, &req);
+    vkGetImageMemoryRequirements(device_, image, &req);
+    vkDestroyImage(device_, image, nullptr);
+    if ((req.alignment > 0 && (offset_in_block % req.alignment) != 0) ||
+        req.size > block_info.size - offset_in_block) {
+        return false;
+    }
+    if (vmaCreateAliasingImage2(allocator_, backing_block, offset_in_block, &img_ci, &out_img.image) != VK_SUCCESS) {
+        out_img = {};
+        return false;
+    }
     out_img.allocation = backing_block;
     out_img.size_bytes = req.size;
     out_img.alias_offset = offset_in_block;
     out_img.is_aliased = true;
+    out_img.pool_kind = VmaPoolKind::TransientAlias;
     return true;
 }
 
@@ -267,14 +292,30 @@ bool VmaAllocatorPool::CreateAliasedBuffer(VmaAllocation backing_block,
                                            VkDeviceSize offset_in_block,
                                            const VkBufferCreateInfo& buf_ci,
                                            AllocatedBuffer& out_buf) {
+    out_buf = {};
     if (allocator_ == VK_NULL_HANDLE || backing_block == VK_NULL_HANDLE) {
         return false;
     }
-    if (vmaCreateAliasingBuffer2(allocator_, backing_block, offset_in_block, &buf_ci, &out_buf.buffer) != VK_SUCCESS) {
+    VmaAllocationInfo block_info{};
+    vmaGetAllocationInfo(allocator_, backing_block, &block_info);
+    if (offset_in_block >= block_info.size) {
+        return false;
+    }
+    VkBuffer buffer = VK_NULL_HANDLE;
+    if (vkCreateBuffer(device_, &buf_ci, nullptr, &buffer) != VK_SUCCESS) {
         return false;
     }
     VkMemoryRequirements req{};
-    vkGetBufferMemoryRequirements(device_, out_buf.buffer, &req);
+    vkGetBufferMemoryRequirements(device_, buffer, &req);
+    vkDestroyBuffer(device_, buffer, nullptr);
+    if ((req.alignment > 0 && (offset_in_block % req.alignment) != 0) ||
+        req.size > block_info.size - offset_in_block) {
+        return false;
+    }
+    if (vmaCreateAliasingBuffer2(allocator_, backing_block, offset_in_block, &buf_ci, &out_buf.buffer) != VK_SUCCESS) {
+        out_buf = {};
+        return false;
+    }
     out_buf.allocation = backing_block;
     out_buf.size_bytes = req.size;
     out_buf.alias_offset = offset_in_block;

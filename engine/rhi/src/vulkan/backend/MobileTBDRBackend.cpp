@@ -150,6 +150,9 @@ void MobileTBDRBackend::AdvanceSubpass(VkCommandBuffer cmd,
         }
     } else {
         // Standard multi-pass fallback when local_read is not supported
+        if (subpass_index >= cached_attachment_count_) {
+            return;
+        }
         EndPassSequence(cmd);
 
         if (subpass_index > 0 && subpass_index - 1 < cached_attachment_count_) {

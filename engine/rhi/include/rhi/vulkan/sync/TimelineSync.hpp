@@ -78,6 +78,7 @@ public:
 private:
     ComputeJobDesc job_{};
     uint32_t completed_groups_x_{0};
+    uint32_t last_slice_groups_x_{0};
     uint32_t slices_executed_{0};
     double ms_per_group_{0.01};
 };

@@ -26,7 +26,7 @@ void DesktopIMRBackend::EndFrame(VkCommandBuffer cmd) {
 }
 
 void DesktopIMRBackend::BeginPassSequence(VkCommandBuffer cmd, const PassSequenceDesc& desc) {
-    if (desc.color_attachments.empty() || !vkCmdBeginRendering) {
+    if (desc.color_attachments.empty() || (!vkCmdBeginRendering && !vkCmdBeginRenderingKHR)) {
         return;
     }
 
@@ -51,8 +51,13 @@ void DesktopIMRBackend::BeginPassSequence(VkCommandBuffer cmd, const PassSequenc
     render_info.colorAttachmentCount = count;
     render_info.pColorAttachments = color_infos.data();
 
-    vkCmdBeginRendering(cmd, &render_info);
-    active_rendering_ = true;
+    if (vkCmdBeginRendering) {
+        vkCmdBeginRendering(cmd, &render_info);
+        active_rendering_ = true;
+    } else if (vkCmdBeginRenderingKHR) {
+        vkCmdBeginRenderingKHR(cmd, &render_info);
+        active_rendering_ = true;
+    }
 }
 
 void DesktopIMRBackend::AdvanceSubpass(VkCommandBuffer,
@@ -63,8 +68,12 @@ void DesktopIMRBackend::AdvanceSubpass(VkCommandBuffer,
 }
 
 void DesktopIMRBackend::EndPassSequence(VkCommandBuffer cmd) {
-    if (active_rendering_ && vkCmdEndRendering) {
-        vkCmdEndRendering(cmd);
+    if (active_rendering_) {
+        if (vkCmdEndRendering) {
+            vkCmdEndRendering(cmd);
+        } else if (vkCmdEndRenderingKHR) {
+            vkCmdEndRenderingKHR(cmd);
+        }
         active_rendering_ = false;
     }
 }
@@ -74,6 +83,7 @@ void DesktopIMRBackend::BindPipelineAndResources(VkCommandBuffer cmd, const Reso
         vkCmdBindPipeline(cmd, desc.bind_point, desc.pipeline);
     }
     if (caps_.has_descriptor_buffer && desc.descriptor_buffer_addr != 0 &&
+        desc.layout != VK_NULL_HANDLE &&
         vkCmdBindDescriptorBuffersEXT && vkCmdSetDescriptorBufferOffsetsEXT) {
         VkDescriptorBufferBindingInfoEXT binding_info{};
         binding_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_BUFFER_BINDING_INFO_EXT;

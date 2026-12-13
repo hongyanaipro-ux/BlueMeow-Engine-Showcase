@@ -47,10 +47,11 @@ void MemoryBudgetArbiter::ReportPressure(SystemPressureLevel reported, uint64_t 
         return;
     }
 
-    // Downgrade: apply asymmetric cooldown
+    // Downgrade: apply asymmetric cooldown and refresh timestamp to prevent multi-step thrashing
     const uint64_t cooldown = downgrade_cooldown_ms_.load(std::memory_order_acquire);
     if (now_ms >= last_escalation_ms_ && (now_ms - last_escalation_ms_) >= cooldown) {
         current_level_.store(static_cast<uint8_t>(reported), std::memory_order_release);
+        last_escalation_ms_ = now_ms;
     }
 }
 
@@ -90,7 +91,9 @@ void MemoryBudgetArbiter::ProbeDesktopMemory(uint64_t now_ms, uint64_t min_inter
         std::fclose(fp);
         if (total_kb > 0 && avail_kb > 0) {
             const uint64_t avail_mib = avail_kb / 1024ULL;
-            const uint64_t used_pct = ((total_kb - avail_kb) * 100ULL) / total_kb;
+            const uint64_t used_kb = (avail_kb >= total_kb) ? 0ULL : (total_kb - avail_kb);
+            const uint64_t used_pct = static_cast<uint64_t>(
+                (static_cast<double>(used_kb) * 100.0) / static_cast<double>(total_kb));
             if (used_pct >= 92 || avail_mib < 512ULL) {
                 detected = SystemPressureLevel::Critical;
             } else if (used_pct >= 82 || avail_mib < 1024ULL) {

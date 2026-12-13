@@ -1,7 +1,9 @@
 #include "core/memory/FrameLinearAllocator.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cstring>
+#include <limits>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -20,8 +22,16 @@ namespace bluemeow::Core::Memory {
 
 namespace {
 
-[[nodiscard]] size_t AlignUp(size_t value, size_t alignment) noexcept {
-    return (value + alignment - 1) & ~(alignment - 1);
+[[nodiscard]] bool TryAlignUp(size_t value, size_t alignment, size_t& out) noexcept {
+    if (alignment == 0 || !std::has_single_bit(alignment)) {
+        return false;
+    }
+    const size_t mask = alignment - 1;
+    if (value > std::numeric_limits<size_t>::max() - mask) {
+        return false;
+    }
+    out = (value + mask) & ~mask;
+    return true;
 }
 
 [[nodiscard]] size_t GetOsPageSize() noexcept {
@@ -67,7 +77,10 @@ void FreeVirtualPages(uint8_t* ptr, size_t bytes) noexcept {
 
 FrameLinearAllocator::FrameLinearAllocator(size_t capacity_bytes) {
     const size_t page_size = GetOsPageSize();
-    const size_t aligned_cap = AlignUp(std::max<size_t>(capacity_bytes, kCacheLineAlignment), page_size);
+    size_t aligned_cap = 0;
+    if (!TryAlignUp(std::max<size_t>(capacity_bytes, kCacheLineAlignment), page_size, aligned_cap)) {
+        return;
+    }
     base_ = AllocVirtualPages(aligned_cap);
     if (base_) {
         capacity_ = aligned_cap;
@@ -112,10 +125,18 @@ void* FrameLinearAllocator::Allocate(size_t bytes, size_t alignment) noexcept {
     if (!base_ || bytes == 0) {
         return nullptr;
     }
+    if (alignment != 0 && !std::has_single_bit(alignment)) {
+        return nullptr;
+    }
     const size_t eff_align = std::max(alignment, kCacheLineAlignment);
-    const uintptr_t current_addr = reinterpret_cast<uintptr_t>(base_) + offset_;
-    const uintptr_t aligned_addr = (current_addr + eff_align - 1) & ~(eff_align - 1);
-    const size_t aligned_offset = static_cast<size_t>(aligned_addr - reinterpret_cast<uintptr_t>(base_));
+    const uintptr_t base_addr = reinterpret_cast<uintptr_t>(base_);
+    const uintptr_t current_addr = base_addr + offset_;
+    const uintptr_t mask = static_cast<uintptr_t>(eff_align - 1);
+    if (current_addr > std::numeric_limits<uintptr_t>::max() - mask) {
+        return nullptr;
+    }
+    const uintptr_t aligned_addr = (current_addr + mask) & ~mask;
+    const size_t aligned_offset = static_cast<size_t>(aligned_addr - base_addr);
     if (aligned_offset > capacity_ || bytes > capacity_ - aligned_offset) {
         return nullptr;
     }

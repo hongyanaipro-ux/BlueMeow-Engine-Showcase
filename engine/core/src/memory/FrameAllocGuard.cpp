@@ -140,6 +140,15 @@ void* operator new[](std::size_t size, std::align_val_t align) {
     return ::operator new(size, align);
 }
 
+void* operator new(std::size_t size, std::align_val_t align, const std::nothrow_t&) noexcept {
+    CheckFrameAllocViolation(size);
+    return RawAlignedAlloc(size, static_cast<std::size_t>(align));
+}
+
+void* operator new[](std::size_t size, std::align_val_t align, const std::nothrow_t& nt) noexcept {
+    return ::operator new(size, align, nt);
+}
+
 void operator delete(void* ptr) noexcept {
     std::free(ptr);
 }
@@ -169,6 +178,22 @@ void operator delete(void* ptr, std::size_t, std::align_val_t) noexcept {
 }
 
 void operator delete[](void* ptr, std::size_t, std::align_val_t) noexcept {
+    RawAlignedFree(ptr);
+}
+
+void operator delete(void* ptr, const std::nothrow_t&) noexcept {
+    std::free(ptr);
+}
+
+void operator delete[](void* ptr, const std::nothrow_t&) noexcept {
+    std::free(ptr);
+}
+
+void operator delete(void* ptr, std::align_val_t, const std::nothrow_t&) noexcept {
+    RawAlignedFree(ptr);
+}
+
+void operator delete[](void* ptr, std::align_val_t, const std::nothrow_t&) noexcept {
     RawAlignedFree(ptr);
 }
 

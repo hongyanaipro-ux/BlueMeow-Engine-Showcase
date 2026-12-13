@@ -231,11 +231,20 @@ bool RenderGraph::Compile(const Vulkan::VulkanLoader& loader,
         p.alias_barriers.clear();
     }
     if (!output_targets_.empty()) {
+        std::vector<std::vector<uint32_t>> writers(texture_nodes_.size());
+        for (uint32_t pidx = 0; pidx < pass_nodes_.size(); ++pidx) {
+            for (const auto& w : pass_nodes_[pidx].writes) {
+                if (w.texture.id < writers.size()) {
+                    writers[w.texture.id].push_back(pidx);
+                }
+            }
+        }
+
         std::queue<uint32_t> q;
         for (const auto& out_tex : output_targets_) {
-            if (out_tex.id < texture_nodes_.size()) {
-                const uint32_t prod = texture_nodes_[out_tex.id].producer_pass;
-                if (prod < pass_nodes_.size() && pass_nodes_[prod].culled) {
+            if (out_tex.id < writers.size() && !writers[out_tex.id].empty()) {
+                const uint32_t prod = writers[out_tex.id].back();
+                if (pass_nodes_[prod].culled) {
                     pass_nodes_[prod].culled = false;
                     q.push(prod);
                 }
@@ -245,9 +254,14 @@ bool RenderGraph::Compile(const Vulkan::VulkanLoader& loader,
             const uint32_t pidx = q.front();
             q.pop();
             for (const auto& r : pass_nodes_[pidx].reads) {
-                if (r.texture.id < texture_nodes_.size()) {
-                    const uint32_t prod = texture_nodes_[r.texture.id].producer_pass;
-                    if (prod < pass_nodes_.size() && pass_nodes_[prod].culled) {
+                if (r.texture.id >= writers.size()) {
+                    continue;
+                }
+                const auto& wlist = writers[r.texture.id];
+                auto it = std::lower_bound(wlist.begin(), wlist.end(), pidx);
+                if (it != wlist.begin()) {
+                    const uint32_t prod = *(it - 1);
+                    if (pass_nodes_[prod].culled) {
                         pass_nodes_[prod].culled = false;
                         q.push(prod);
                     }
@@ -321,7 +335,16 @@ bool RenderGraph::Compile(const Vulkan::VulkanLoader& loader,
             ci.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
         }
         if (tn.tile_local_transient) {
-            ci.usage |= VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT;
+            constexpr VkImageUsageFlags kAllowedTransientBits =
+                VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
+                VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT |
+                VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT;
+            if ((ci.usage & ~kAllowedTransientBits) == 0) {
+                ci.usage |= VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT;
+            } else {
+                tn.tile_local_transient = false;
+            }
         }
         ci.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 
@@ -431,7 +454,14 @@ bool RenderGraph::Compile(const Vulkan::VulkanLoader& loader,
             ci.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
         }
         if (tn.tile_local_transient) {
-            ci.usage |= VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT;
+            constexpr VkImageUsageFlags kAllowedTransientBits =
+                VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
+                VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT |
+                VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT;
+            if ((ci.usage & ~kAllowedTransientBits) == 0) {
+                ci.usage |= VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT;
+            }
         }
         ci.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 
@@ -510,8 +540,10 @@ bool RenderGraph::Compile(const Vulkan::VulkanLoader& loader,
                 p.entry_barriers.push_back(b);
 
                 // If transitioning from UNDEFINED on an aliased transient resource, add a full
-                // memory alias barrier to prevent Sync Validation aliasing hazards.
+                // memory alias barrier and order the image transition after prior aliased writes.
                 if (!texture_nodes_[tid].is_external && st.layout == VK_IMAGE_LAYOUT_UNDEFINED && p.active_order > 0) {
+                    p.entry_barriers.back().srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+                    p.entry_barriers.back().srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
                     VkMemoryBarrier2 mb{};
                     mb.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
                     mb.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
