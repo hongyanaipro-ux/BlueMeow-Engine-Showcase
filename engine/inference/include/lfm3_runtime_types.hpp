@@ -1,8 +1,6 @@
 #pragma once
 
-#include "llama.h"
-#include "mtmd.h"
-#include "mtmd-helper.h"
+#include "llama_stub.hpp"
 
 #include <chrono>
 #include <cstdint>

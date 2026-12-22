@@ -1,7 +1,9 @@
 #include "core/threading/TopologyScheduler.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <fstream>
+#include <memory>
 #include <string>
 
 #ifdef _WIN32

@@ -1,19 +1,22 @@
 #pragma once
 
-#include "lfm3_pak.hpp"
 #include "lfm3_runtime_types.hpp"
+#include "core/memory/MdSpanCompat.hpp"
 
 #include <array>
 #include <atomic>
 #include <filesystem>
-#include <mdspan>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace lfm3_runtime {
+
+// Forward declaration for LFM3PAK1 archive reader (implemented in private module)
+class Lfm3PakReader;
 
 struct SpeakerProfile {
     std::string char_id;
@@ -30,8 +33,8 @@ struct SpeakerProfile {
     std::vector<int32_t> prompt_acoustic_codes; // row-major [prompt_code_frames, 12]
     std::vector<float> ref_wav_24k;
 
-    [[nodiscard]] std::mdspan<const int32_t, std::dextents<size_t, 2>> codes_view() const noexcept {
-        return std::mdspan<const int32_t, std::dextents<size_t, 2>>(
+    [[nodiscard]] bluemeow::Core::Memory::mdspan<const int32_t, bluemeow::Core::Memory::dextents<size_t, 2>> codes_view() const noexcept {
+        return bluemeow::Core::Memory::mdspan<const int32_t, bluemeow::Core::Memory::dextents<size_t, 2>>(
             prompt_acoustic_codes.data(),
             static_cast<size_t>(prompt_code_frames),
             static_cast<size_t>(kAudioCodebooks));
