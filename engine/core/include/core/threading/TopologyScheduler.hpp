@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -31,7 +32,7 @@ public:
     static bool PinCurrentThread(ThreadRole role, const CpuTopologyInfo& topo) noexcept;
 };
 
-/// @brief Work-stealing TaskGraph with a C++26 std::execution-compatible sender/handle boundary.
+/// @brief Work-stealing TaskGraph with a C++23 std::execution-compatible sender/handle boundary.
 class TaskGraph {
 public:
     struct TaskHandle {

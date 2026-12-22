@@ -3,6 +3,14 @@
 #include <numbers>
 #include <algorithm>
 
+#if defined(_MSC_VER)
+    #define BLUEMEOW_RESTRICT __restrict
+#elif defined(__GNUC__) || defined(__clang__)
+    #define BLUEMEOW_RESTRICT __restrict__
+#else
+    #define BLUEMEOW_RESTRICT
+#endif
+
 namespace bluemeow::engine::audio {
 
 AudioVisemeAnalyzer::AudioVisemeAnalyzer(int32_t sample_rate, size_t fft_size)
@@ -84,8 +92,8 @@ void AudioVisemeAnalyzer::ComputeFftAndVowels(std::span<const float> windowed_sa
     for (const auto& bin : dft_bins_) {
         float real = 0.0f;
         float imag = 0.0f;
-        const float* __restrict cos_p = bin.cos_tab.data();
-        const float* __restrict sin_p = bin.sin_tab.data();
+        const float* BLUEMEOW_RESTRICT cos_p = bin.cos_tab.data();
+        const float* BLUEMEOW_RESTRICT sin_p = bin.sin_tab.data();
         for (size_t idx = 0; idx < sub_count; ++idx) {
             const float x = windowed_samples[idx * 4];
             real += x * cos_p[idx];
@@ -99,7 +107,7 @@ void AudioVisemeAnalyzer::ComputeFftAndVowels(std::span<const float> windowed_sa
         }
     }
 
-    float rms = current_rms_.load();
+    float rms = current_rms_.load(std::memory_order_relaxed);
     if (rms < 0.015f) {
         // Silence / background noise
         target_open_y_ = 0.0f;
