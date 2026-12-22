@@ -122,7 +122,11 @@ bool TopologyProbe::PinCurrentThread(ThreadRole role, const CpuTopologyInfo& top
             CPU_SET(i, &cpuset);
         }
     }
+#ifdef __ANDROID__
+    return sched_setaffinity(0, sizeof(cpu_set_t), &cpuset) == 0;
+#else
     return pthread_setaffinity_np(pthread_self(), sizeof(cpu_set_t), &cpuset) == 0;
+#endif
 #endif
 }
 
