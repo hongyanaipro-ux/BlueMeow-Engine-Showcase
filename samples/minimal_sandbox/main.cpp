@@ -23,7 +23,7 @@ public:
         payload_.resize(4096, 0x42);
     }
 
-    bluemeow::engine::WeightStreamStatus Open(std::string_view logical_name) noexcept override {
+    bluemeow::engine::WeightStreamStatus Open(std::string_view logical_name) override {
         if (logical_name != "synthetic_tensor_block") {
             return bluemeow::engine::WeightStreamStatus::NotFound;
         }
@@ -37,7 +37,7 @@ public:
     bluemeow::engine::WeightStreamStatus ReadChunk(
         uint64_t byte_offset,
         std::span<uint8_t> out_buffer,
-        size_t& out_bytes_read) noexcept override {
+        size_t& out_bytes_read) override {
         out_bytes_read = 0;
         if (!open_) return bluemeow::engine::WeightStreamStatus::InvalidState;
         if (byte_offset >= payload_.size()) return bluemeow::engine::WeightStreamStatus::Ok;
@@ -49,7 +49,7 @@ public:
     }
 
     bluemeow::engine::WeightStreamStatus QueryInfo(
-        bluemeow::engine::WeightStreamInfo& out_info) const noexcept override {
+        bluemeow::engine::WeightStreamInfo& out_info) const override {
         if (!open_) return bluemeow::engine::WeightStreamStatus::InvalidState;
         out_info = info_;
         return bluemeow::engine::WeightStreamStatus::Ok;
