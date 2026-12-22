@@ -35,17 +35,17 @@ public:
     virtual ~IWeightStreamReader() = default;
 
     // Opens a logical weight entry by name for streaming read.
-    [[nodiscard]] virtual WeightStreamStatus Open(std::string_view logical_name) noexcept = 0;
+    [[nodiscard]] virtual WeightStreamStatus Open(std::string_view logical_name) = 0;
 
     // Reads up to out_buffer.size() plaintext bytes starting at byte_offset.
     // Writes the number of bytes actually read into out_bytes_read.
     [[nodiscard]] virtual WeightStreamStatus ReadChunk(
         uint64_t byte_offset,
         std::span<uint8_t> out_buffer,
-        size_t& out_bytes_read) noexcept = 0;
+        size_t& out_bytes_read) = 0;
 
     // Returns metadata for the currently open logical entry.
-    [[nodiscard]] virtual WeightStreamStatus QueryInfo(WeightStreamInfo& out_info) const noexcept = 0;
+    [[nodiscard]] virtual WeightStreamStatus QueryInfo(WeightStreamInfo& out_info) const = 0;
 
     // Releases any in-memory buffers and securely zeroes transient state.
     virtual void Close() noexcept = 0;

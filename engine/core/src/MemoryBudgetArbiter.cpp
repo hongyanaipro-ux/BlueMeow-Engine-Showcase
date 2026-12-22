@@ -83,9 +83,15 @@ void MemoryBudgetArbiter::ProbeDesktopMemory(uint64_t now_ms, uint64_t min_inter
         uint64_t avail_kb = 0;
         while (std::fgets(line, sizeof(line), fp)) {
             if (std::strncmp(line, "MemTotal:", 9) == 0) {
-                (void)std::sscanf(line + 9, "%llu", reinterpret_cast<unsigned long long*>(&total_kb));
+                unsigned long long value_kb = 0;
+                if (std::sscanf(line + 9, "%llu", &value_kb) == 1) {
+                    total_kb = static_cast<uint64_t>(value_kb);
+                }
             } else if (std::strncmp(line, "MemAvailable:", 13) == 0) {
-                (void)std::sscanf(line + 13, "%llu", reinterpret_cast<unsigned long long*>(&avail_kb));
+                unsigned long long value_kb = 0;
+                if (std::sscanf(line + 13, "%llu", &value_kb) == 1) {
+                    avail_kb = static_cast<uint64_t>(value_kb);
+                }
             }
         }
         std::fclose(fp);
