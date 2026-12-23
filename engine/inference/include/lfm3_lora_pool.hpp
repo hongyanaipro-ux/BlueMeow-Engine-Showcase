@@ -34,7 +34,9 @@ struct SpeakerProfile {
     std::vector<float> ref_wav_24k;
 
     [[nodiscard]] bluemeow::Core::Memory::mdspan<const int32_t, bluemeow::Core::Memory::dextents<size_t, 2>> codes_view() const noexcept {
-        const size_t frames = prompt_code_frames > 0 ? static_cast<size_t>(prompt_code_frames) : 0u;
+        const size_t requested = prompt_code_frames > 0 ? static_cast<size_t>(prompt_code_frames) : 0u;
+        const size_t available = prompt_acoustic_codes.size() / static_cast<size_t>(kAudioCodebooks);
+        const size_t frames = requested < available ? requested : available;
         return bluemeow::Core::Memory::mdspan<const int32_t, bluemeow::Core::Memory::dextents<size_t, 2>>(
             prompt_acoustic_codes.data(),
             frames,

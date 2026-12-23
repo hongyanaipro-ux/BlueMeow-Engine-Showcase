@@ -415,6 +415,31 @@ bool VulkanLoader::InitializeDevice(VkSurfaceKHR surface,
         next_ptr = &local_read_feat.pNext;
     }
 
+    // Optional features must be queried instead of assumed from the API version,
+    // otherwise vkCreateDevice fails with VK_ERROR_FEATURE_NOT_PRESENT on devices
+    // that do not implement them.
+    vkGetPhysicalDeviceFeatures2(physical_device_, &features2);
+    features2.features = {};
+
+    if (desc_buf_feat.sType != 0) {
+        const VkBool32 descriptor_buffer = desc_buf_feat.descriptorBuffer;
+        desc_buf_feat = VkPhysicalDeviceDescriptorBufferFeaturesEXT{};
+        desc_buf_feat.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_BUFFER_FEATURES_EXT;
+        desc_buf_feat.descriptorBuffer = descriptor_buffer;
+    }
+
+    if (!forced_caps_override) {
+        caps_.has_timeline_semaphore =
+            timeline_feat.timelineSemaphore == VK_TRUE || timeline_feat_khr.timelineSemaphore == VK_TRUE;
+        caps_.has_dynamic_rendering =
+            dyn_render_feat.dynamicRendering == VK_TRUE || dyn_render_feat_khr.dynamicRendering == VK_TRUE;
+        caps_.has_synchronization2 =
+            sync2_feat.synchronization2 == VK_TRUE || sync2_feat_khr.synchronization2 == VK_TRUE;
+        caps_.has_descriptor_buffer = desc_buf_feat.descriptorBuffer == VK_TRUE;
+        caps_.has_dynamic_rendering_local_read = local_read_feat.dynamicRenderingLocalRead == VK_TRUE;
+        selected_tier_ = caps_.SelectOptimalTier();
+    }
+
     VkDeviceCreateInfo dev_ci{};
     dev_ci.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
     dev_ci.pNext = &features2;
@@ -451,6 +476,11 @@ void VulkanLoader::Shutdown() {
     physical_device_ = VK_NULL_HANDLE;
     graphics_queue_ = VK_NULL_HANDLE;
     compute_queue_ = VK_NULL_HANDLE;
+    graphics_family_ = UINT32_MAX;
+    compute_family_ = UINT32_MAX;
+    caps_ = {};
+    selected_tier_ = RenderPathTier::MobileTBDR;
+    validation_active_ = false;
     volk_initialized_ = false;
 }
 

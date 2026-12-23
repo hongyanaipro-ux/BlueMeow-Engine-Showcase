@@ -107,6 +107,7 @@ private:
     VmaPool persistent_pool_{VK_NULL_HANDLE};
     VmaPool streaming_pool_{VK_NULL_HANDLE};
     VmaPool transient_pool_{VK_NULL_HANDLE};
+    uint32_t transient_pool_memory_type_index_{0};
     VmaPoolConfig config_{};
     std::atomic<VkDeviceSize> streaming_used_bytes_{0};
     bool has_lazily_allocated_{false};

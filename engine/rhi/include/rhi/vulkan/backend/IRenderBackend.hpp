@@ -33,6 +33,9 @@ struct ResourceBindDesc {
     VkDeviceAddress descriptor_buffer_addr{0};
     uint32_t descriptor_buffer_index{0};
     VkDeviceSize descriptor_buffer_offset{0};
+    // Must match the usage flags the descriptor buffer was created with.
+    VkBufferUsageFlags descriptor_buffer_usage{
+        VK_BUFFER_USAGE_RESOURCE_DESCRIPTOR_BUFFER_BIT_EXT | VK_BUFFER_USAGE_SAMPLER_DESCRIPTOR_BUFFER_BIT_EXT};
 
     // Path B (TBDR): Traditional VkDescriptorSet binding
     VkDescriptorSet descriptor_set{VK_NULL_HANDLE};

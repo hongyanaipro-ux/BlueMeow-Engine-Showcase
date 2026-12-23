@@ -1,6 +1,7 @@
 build/
 build_ci/
 build_android/
+build_guard/
 hf_staging/
 *.exe
 *.dll

@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <new>
 #include <span>
 #include <type_traits>
 
@@ -29,6 +30,8 @@ public:
     /// @brief Allocates a contiguous array of `count` elements of T as a std::span<T>.
     template <typename T>
     [[nodiscard]] std::span<T> AllocateSpan(size_t count) noexcept {
+        static_assert(std::is_trivially_destructible_v<T>,
+                      "Reset() is O(1) and cannot run element destructors; T must be trivially destructible.");
         if (count == 0) {
             return {};
         }
