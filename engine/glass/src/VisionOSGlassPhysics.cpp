@@ -24,7 +24,7 @@ Vec3 Normalize3(Vec3 v) noexcept {
     return {v.x * inv, v.y * inv, v.z * inv};
 }
 
-float Smoothstep(float edge0, float edge1, float x) noexcept {
+[[maybe_unused]] float Smoothstep(float edge0, float edge1, float x) noexcept {
     const float t = std::clamp((x - edge0) / std::max(edge1 - edge0, 1e-6f), 0.0f, 1.0f);
     return t * t * (3.0f - 2.0f * t);
 }

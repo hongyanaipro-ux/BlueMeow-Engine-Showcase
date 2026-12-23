@@ -179,6 +179,23 @@ int main() {
     std::cout << "[OK] AudioVisemeAnalyzer (60 FPS): RMS=" << viseme.GetRmsVolume()
               << ", mouthOpenY=" << viseme.GetMouthOpenY() << "\n";
 
+    // 3b. Verify invalid tuning input cannot poison analyzer outputs with NaN
+    {
+        viseme.SetSensitivity(std::numeric_limits<float>::quiet_NaN());
+        viseme.SetSensitivity(-3.0f);
+        viseme.SetSmoothingFactor(std::numeric_limits<float>::quiet_NaN());
+        viseme.SetSmoothingFactor(-1.0f);
+        viseme.FeedPcmChunk(pcm);
+        viseme.Update(1.0f / 60.0f);
+        if (!std::isfinite(viseme.GetMouthOpenY()) || !std::isfinite(viseme.GetMouthForm())) {
+            std::cerr << "[FAIL] AudioVisemeAnalyzer outputs NaN after invalid tuning input.\n";
+            return 1;
+        }
+        viseme.SetSensitivity(2.2f);
+        viseme.SetSmoothingFactor(0.35f);
+        std::cout << "[OK] AudioVisemeAnalyzer: invalid sensitivity/smoothing input rejected.\n";
+    }
+
     // 4. Verify abstract IWeightStreamReader contract via mock stream
     MockInMemoryWeightStream stream;
     if (stream.Open("synthetic_tensor_block") != bluemeow::engine::WeightStreamStatus::Ok) {

@@ -1,11 +1,13 @@
 #pragma once
 
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstdint>
+#include <mutex>
 #include <span>
 #include <vector>
 #include <array>
-#include <atomic>
-#include <cstdint>
-#include <mutex>
 
 namespace bluemeow::engine::audio {
 
@@ -38,8 +40,16 @@ public:
         return vowels_;
     }
 
-    void SetSensitivity(float gain) noexcept { gain_.store(gain, std::memory_order_relaxed); }
-    void SetSmoothingFactor(float alpha) noexcept { smoothing_.store(alpha, std::memory_order_relaxed); }
+    void SetSensitivity(float gain) noexcept {
+        if (std::isfinite(gain)) {
+            gain_.store(std::max(gain, 0.0f), std::memory_order_relaxed);
+        }
+    }
+    void SetSmoothingFactor(float alpha) noexcept {
+        if (std::isfinite(alpha)) {
+            smoothing_.store(std::clamp(alpha, 0.0f, 1.0f), std::memory_order_relaxed);
+        }
+    }
 
 private:
     struct DftBin {
