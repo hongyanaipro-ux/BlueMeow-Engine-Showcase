@@ -82,15 +82,6 @@ bool VmaAllocatorPool::Initialize(const VulkanLoader& loader, const VmaPoolConfi
                 }
             }
 
-            VmaPoolCreateInfo trans_ci{};
-            trans_ci.memoryTypeIndex = mem_type_idx;
-            trans_ci.flags = VMA_POOL_CREATE_IGNORE_BUFFER_IMAGE_GRANULARITY_BIT;
-            trans_ci.blockSize = config_.transient_block_bytes;
-            if (vmaCreatePool(allocator_, &trans_ci, &transient_pool_) != VK_SUCCESS) {
-                std::fprintf(stderr, "[VmaAllocatorPool] vmaCreatePool(transient) failed.\n");
-                Shutdown();
-                return false;
-            }
         } else {
             std::fprintf(stderr, "[VmaAllocatorPool] vmaFindMemoryTypeIndexForBufferInfo failed.\n");
             Shutdown();
@@ -106,6 +97,7 @@ void VmaAllocatorPool::Shutdown() {
         vmaDestroyPool(allocator_, transient_pool_);
         transient_pool_ = VK_NULL_HANDLE;
     }
+    transient_pool_memory_type_index_ = 0;
     if (streaming_pool_ != VK_NULL_HANDLE) {
         vmaDestroyPool(allocator_, streaming_pool_);
         streaming_pool_ = VK_NULL_HANDLE;
@@ -272,8 +264,28 @@ void VmaAllocatorPool::DestroyBuffer(AllocatedBuffer& buf) {
 VmaAllocation VmaAllocatorPool::AllocateTransientBackingBlock(VkDeviceSize total_bytes,
                                                               uint32_t memory_type_bits,
                                                               VkDeviceSize alignment) {
-    if (allocator_ == VK_NULL_HANDLE || total_bytes == 0) {
+    if (allocator_ == VK_NULL_HANDLE || total_bytes == 0 || memory_type_bits == 0) {
         return VK_NULL_HANDLE;
+    }
+    if (transient_pool_ == VK_NULL_HANDLE) {
+        // The pool's memory type must come from the images that will alias it,
+        // not from an unrelated probe buffer, or allocation can fail.
+        uint32_t type_idx = 0;
+        while (type_idx < 32 && (memory_type_bits & (1u << type_idx)) == 0) {
+            ++type_idx;
+        }
+        if (type_idx >= 32) {
+            return VK_NULL_HANDLE;
+        }
+        VmaPoolCreateInfo pool_ci{};
+        pool_ci.memoryTypeIndex = type_idx;
+        pool_ci.flags = VMA_POOL_CREATE_IGNORE_BUFFER_IMAGE_GRANULARITY_BIT;
+        pool_ci.blockSize = config_.transient_block_bytes;
+        if (vmaCreatePool(allocator_, &pool_ci, &transient_pool_) != VK_SUCCESS) {
+            std::fprintf(stderr, "[VmaAllocatorPool] vmaCreatePool(transient) failed.\n");
+            return VK_NULL_HANDLE;
+        }
+        transient_pool_memory_type_index_ = type_idx;
     }
     VkMemoryRequirements mem_reqs{};
     mem_reqs.size = total_bytes;
@@ -283,7 +295,10 @@ VmaAllocation VmaAllocatorPool::AllocateTransientBackingBlock(VkDeviceSize total
     VmaAllocationCreateInfo ai{};
     ai.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
     ai.flags = VMA_ALLOCATION_CREATE_CAN_ALIAS_BIT;
-    ai.pool = transient_pool_;
+    // A pool has a single memory type; when the requested types do not include
+    // it, let VMA pick a suitable type instead of failing the allocation.
+    ai.pool = (memory_type_bits & (1u << transient_pool_memory_type_index_)) != 0 ? transient_pool_
+                                                                                 : VK_NULL_HANDLE;
 
     VmaAllocation block = VK_NULL_HANDLE;
     if (vmaAllocateMemory(allocator_, &mem_reqs, &ai, &block, nullptr) != VK_SUCCESS) {
