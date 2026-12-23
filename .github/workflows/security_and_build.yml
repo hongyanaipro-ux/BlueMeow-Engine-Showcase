@@ -47,6 +47,22 @@ jobs:
       - name: Run Minimal Sandbox
         run: .\build\Release\minimal_sandbox.exe
 
+  linux-release-build:
+    name: Linux Release Build & Minimal Sandbox
+    runs-on: ubuntu-latest
+    needs: secret-and-blacklist-scan
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Configure CMake
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build All Targets
+        run: cmake --build build -j
+
+      - name: Run Minimal Sandbox
+        run: ./build/minimal_sandbox
+
   android-arm64-check:
     name: Android ARM64 Compile Check
     runs-on: ubuntu-latest

@@ -17,7 +17,8 @@ AudioVisemeAnalyzer::AudioVisemeAnalyzer(int32_t sample_rate, size_t fft_size)
     : sample_rate_(std::max<int32_t>(sample_rate, 8000)),
       fft_size_(std::max<size_t>(fft_size, 16)),
       hann_window_(fft_size_, 0.0f),
-      ring_buffer_(fft_size_, 0.0f) {
+      ring_buffer_(fft_size_, 0.0f),
+      window_scratch_(fft_size_, 0.0f) {
     constexpr float pi = std::numbers::pi_v<float>;
     for (size_t i = 0; i < fft_size_; ++i) {
         hann_window_[i] = 0.5f * (1.0f - std::cos(2.0f * pi * static_cast<float>(i) / static_cast<float>(fft_size_ - 1)));
@@ -45,15 +46,8 @@ AudioVisemeAnalyzer::AudioVisemeAnalyzer(int32_t sample_rate, size_t fft_size)
 void AudioVisemeAnalyzer::FeedPcmChunk(std::span<const float> pcm_samples) {
     if (pcm_samples.empty()) return;
 
-    std::array<float, 1024> stack_windowed{};
-    std::vector<float> heap_windowed;
-    std::span<float> windowed;
-    if (fft_size_ <= stack_windowed.size()) {
-        windowed = std::span<float>(stack_windowed.data(), fft_size_);
-    } else {
-        heap_windowed.resize(fft_size_);
-        windowed = heap_windowed;
-    }
+    std::lock_guard<std::mutex> scratch_lock(scratch_mutex_);
+    std::span<float> windowed(window_scratch_);
 
     {
         std::lock_guard<std::mutex> lock(data_mutex_);
@@ -152,8 +146,12 @@ void AudioVisemeAnalyzer::Update(float delta_time) {
     const float alpha = std::clamp(delta_time * 18.0f * smoothing_.load(std::memory_order_relaxed), 0.0f, 1.0f);
     const float cur_y = smoothed_open_y_.load(std::memory_order_relaxed);
     const float cur_f = smoothed_form_.load(std::memory_order_relaxed);
-    smoothed_open_y_.store(cur_y + (target_open_y_.load(std::memory_order_relaxed) - cur_y) * alpha, std::memory_order_relaxed);
-    smoothed_form_.store(cur_f + (target_form_.load(std::memory_order_relaxed) - cur_f) * alpha, std::memory_order_relaxed);
+    const float target_y = target_open_y_.load(std::memory_order_relaxed);
+    const float target_f = target_form_.load(std::memory_order_relaxed);
+    const float next_y = cur_y + (target_y - cur_y) * alpha;
+    const float next_f = cur_f + (target_f - cur_f) * alpha;
+    smoothed_open_y_.store(std::isfinite(next_y) ? next_y : target_y, std::memory_order_relaxed);
+    smoothed_form_.store(std::isfinite(next_f) ? next_f : target_f, std::memory_order_relaxed);
 }
 
 void AudioVisemeAnalyzer::Reset() noexcept {

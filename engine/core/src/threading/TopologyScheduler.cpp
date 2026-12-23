@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
+#include <exception>
 #include <fstream>
 #include <memory>
 #include <string>
@@ -35,21 +37,32 @@ CpuTopologyInfo TopologyProbe::Query() noexcept {
                 &len)) {
             uint8_t max_eff = 0;
             uint8_t min_eff = 255;
+            constexpr size_t kExHeaderSize = offsetof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX, Processor);
+            constexpr size_t kProcessorRecSize = kExHeaderSize + sizeof(PROCESSOR_RELATIONSHIP);
             size_t offset = 0;
-            while (offset < len) {
+            while (offset + kExHeaderSize <= len) {
                 auto* rec = reinterpret_cast<PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(buf.data() + offset);
-                if (rec->Relationship == RelationProcessorCore) {
+                const size_t rec_size = rec->Size;
+                if (rec_size < kExHeaderSize || rec_size > len - offset) {
+                    break;
+                }
+                if (rec->Relationship == RelationProcessorCore && rec_size >= kProcessorRecSize) {
                     max_eff = std::max(max_eff, rec->Processor.EfficiencyClass);
                     min_eff = std::min(min_eff, rec->Processor.EfficiencyClass);
                 }
-                offset += rec->Size;
+                offset += rec_size;
             }
             info.has_heterogeneous_cores = (max_eff > min_eff);
 
             offset = 0;
-            while (offset < len) {
+            while (offset + kExHeaderSize <= len) {
                 auto* rec = reinterpret_cast<PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(buf.data() + offset);
-                if (rec->Relationship == RelationProcessorCore && rec->Processor.GroupCount > 0) {
+                const size_t rec_size = rec->Size;
+                if (rec_size < kExHeaderSize || rec_size > len - offset) {
+                    break;
+                }
+                if (rec->Relationship == RelationProcessorCore && rec_size >= kProcessorRecSize &&
+                    rec->Processor.GroupCount > 0) {
                     const uint64_t mask = static_cast<uint64_t>(rec->Processor.GroupMask[0].Mask);
                     if (!info.has_heterogeneous_cores || rec->Processor.EfficiencyClass == max_eff) {
                         info.performance_core_mask |= mask;
@@ -57,7 +70,7 @@ CpuTopologyInfo TopologyProbe::Query() noexcept {
                         info.efficiency_core_mask |= mask;
                     }
                 }
-                offset += rec->Size;
+                offset += rec_size;
             }
         }
     }
@@ -80,8 +93,7 @@ CpuTopologyInfo TopologyProbe::Query() noexcept {
     uint64_t min_freq = UINT64_MAX;
     for (uint32_t i = 0; i < std::min<uint32_t>(info.total_logical_cores, 64u); ++i) {
         std::ifstream f("/sys/devices/system/cpu/cpu" + std::to_string(i) + "/cpufreq/cpuinfo_max_freq");
-        if (f.is_open()) {
-            f >> freqs[i];
+        if (f.is_open() && (f >> freqs[i])) {
             max_freq = std::max(max_freq, freqs[i]);
             min_freq = std::min(min_freq, freqs[i]);
         }
@@ -217,13 +229,22 @@ void TaskGraph::WorkerLoop(uint32_t worker_idx) {
     while (true) {
         TaskItem item{};
         if (TryPopLocalOrSteal(worker_idx, item)) {
-            if (item.dep) {
-                while (!item.dep->load(std::memory_order_acquire) && !stop_.load(std::memory_order_relaxed)) {
-                    std::this_thread::yield();
+            if (item.dep && !item.dep->load(std::memory_order_acquire) && !stop_.load(std::memory_order_relaxed)) {
+                {
+                    std::lock_guard<std::mutex> lk(*queue_mutexes_[worker_idx]);
+                    queues_[worker_idx].push_back(std::move(item));
                 }
+                std::this_thread::yield();
+                continue;
             }
-            if (item.fn) {
-                item.fn();
+            try {
+                if (item.fn) {
+                    item.fn();
+                }
+            } catch (const std::exception& e) {
+                std::fprintf(stderr, "[TaskGraph] Task threw exception: %s\n", e.what());
+            } catch (...) {
+                std::fprintf(stderr, "[TaskGraph] Task threw unknown exception\n");
             }
             if (item.done) {
                 item.done->store(true, std::memory_order_release);

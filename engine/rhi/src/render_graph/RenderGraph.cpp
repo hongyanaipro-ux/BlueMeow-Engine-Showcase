@@ -310,6 +310,7 @@ bool RenderGraph::Compile(const Vulkan::VulkanLoader& loader,
     // 3. Query memory requirements for active transient textures & pack intervals (Aliasing)
     std::vector<uint32_t> transient_ids;
     VkDeviceSize unaliased_total = 0;
+    VkDeviceSize max_transient_alignment = 65536;
     uint32_t common_mem_bits = 0xFFFFFFFFu;
 
     for (uint32_t tid = 0; tid < texture_nodes_.size(); ++tid) {
@@ -358,6 +359,7 @@ bool RenderGraph::Compile(const Vulkan::VulkanLoader& loader,
 
         tn.size_bytes = req.size;
         tn.alignment = std::max<VkDeviceSize>(64, req.alignment);
+        max_transient_alignment = std::max(max_transient_alignment, tn.alignment);
         tn.memory_type_bits = req.memoryTypeBits;
         common_mem_bits &= req.memoryTypeBits;
         unaliased_total += AlignUp(req.size, tn.alignment);
@@ -421,8 +423,12 @@ bool RenderGraph::Compile(const Vulkan::VulkanLoader& loader,
     imported_views_.assign(texture_nodes_.size(), VK_NULL_HANDLE);
 
     if (aliased_total > 0) {
-        const uint32_t mask = (common_mem_bits != 0) ? common_mem_bits : 0xFFFFFFFFu;
-        transient_backing_block_ = vma_pool.AllocateTransientBackingBlock(aliased_total, mask);
+        if (common_mem_bits == 0) {
+            std::fprintf(stderr, "[RenderGraph] No common memory type available for transient aliasing.\n");
+            return false;
+        }
+        transient_backing_block_ =
+            vma_pool.AllocateTransientBackingBlock(aliased_total, common_mem_bits, max_transient_alignment);
         if (transient_backing_block_ == VK_NULL_HANDLE) {
             return false;
         }

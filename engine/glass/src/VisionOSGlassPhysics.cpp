@@ -24,7 +24,7 @@ Vec3 Normalize3(Vec3 v) noexcept {
     return {v.x * inv, v.y * inv, v.z * inv};
 }
 
-float Smoothstep(float edge0, float edge1, float x) noexcept {
+[[maybe_unused]] float Smoothstep(float edge0, float edge1, float x) noexcept {
     const float t = std::clamp((x - edge0) / std::max(edge1 - edge0, 1e-6f), 0.0f, 1.0f);
     return t * t * (3.0f - 2.0f * t);
 }
@@ -37,8 +37,10 @@ float ComputeAbbeNumber(float nd, float nF, float nC) noexcept {
 }
 
 void ComputeCauchyCoefficients(float nC, float lambdaC_um, float nF, float lambdaF_um, float& outA, float& outB) noexcept {
-    const float invF2 = 1.0f / (lambdaF_um * lambdaF_um);
-    const float invC2 = 1.0f / (lambdaC_um * lambdaC_um);
+    const float lambdaC = std::max(lambdaC_um, 0.1f);
+    const float lambdaF = std::max(lambdaF_um, 0.1f);
+    const float invF2 = 1.0f / (lambdaF * lambdaF);
+    const float invC2 = 1.0f / (lambdaC * lambdaC);
     outB = (nF - nC) / std::max(invF2 - invC2, 1e-6f);
     outA = nC - outB * invC2;
 }

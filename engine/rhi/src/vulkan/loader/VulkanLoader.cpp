@@ -338,34 +338,64 @@ bool VulkanLoader::InitializeDevice(VkSurfaceKHR surface,
         enabled_dev_exts.push_back(VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME);
     }
 
-    // Build pNext feature chain
+    // Build pNext feature chain (core structs only on devices reporting the core version,
+    // KHR variants on older devices that enabled the matching extensions)
+    const bool core_1_2 = caps_.api_version >= VK_API_VERSION_1_2;
+    const bool core_1_3 = caps_.api_version >= VK_API_VERSION_1_3;
+
     VkPhysicalDeviceFeatures2 features2{};
     features2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
     void** next_ptr = &features2.pNext;
 
     VkPhysicalDeviceShaderDrawParametersFeatures draw_params_feat{};
-    draw_params_feat.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_DRAW_PARAMETERS_FEATURES;
-    draw_params_feat.shaderDrawParameters = VK_TRUE;
-    *next_ptr = &draw_params_feat;
-    next_ptr = &draw_params_feat.pNext;
+    if (core_1_2) {
+        draw_params_feat.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_DRAW_PARAMETERS_FEATURES;
+        draw_params_feat.shaderDrawParameters = VK_TRUE;
+        *next_ptr = &draw_params_feat;
+        next_ptr = &draw_params_feat.pNext;
+    }
 
     VkPhysicalDeviceTimelineSemaphoreFeatures timeline_feat{};
-    timeline_feat.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES;
-    timeline_feat.timelineSemaphore = VK_TRUE;
-    *next_ptr = &timeline_feat;
-    next_ptr = &timeline_feat.pNext;
+    VkPhysicalDeviceTimelineSemaphoreFeaturesKHR timeline_feat_khr{};
+    if (core_1_2) {
+        timeline_feat.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES;
+        timeline_feat.timelineSemaphore = VK_TRUE;
+        *next_ptr = &timeline_feat;
+        next_ptr = &timeline_feat.pNext;
+    } else if (caps_.has_timeline_semaphore) {
+        timeline_feat_khr.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES_KHR;
+        timeline_feat_khr.timelineSemaphore = VK_TRUE;
+        *next_ptr = &timeline_feat_khr;
+        next_ptr = &timeline_feat_khr.pNext;
+    }
 
     VkPhysicalDeviceDynamicRenderingFeatures dyn_render_feat{};
-    dyn_render_feat.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES;
-    dyn_render_feat.dynamicRendering = VK_TRUE;
-    *next_ptr = &dyn_render_feat;
-    next_ptr = &dyn_render_feat.pNext;
+    VkPhysicalDeviceDynamicRenderingFeaturesKHR dyn_render_feat_khr{};
+    if (core_1_3) {
+        dyn_render_feat.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES;
+        dyn_render_feat.dynamicRendering = VK_TRUE;
+        *next_ptr = &dyn_render_feat;
+        next_ptr = &dyn_render_feat.pNext;
+    } else if (caps_.has_dynamic_rendering) {
+        dyn_render_feat_khr.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES_KHR;
+        dyn_render_feat_khr.dynamicRendering = VK_TRUE;
+        *next_ptr = &dyn_render_feat_khr;
+        next_ptr = &dyn_render_feat_khr.pNext;
+    }
 
     VkPhysicalDeviceSynchronization2Features sync2_feat{};
-    sync2_feat.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES;
-    sync2_feat.synchronization2 = VK_TRUE;
-    *next_ptr = &sync2_feat;
-    next_ptr = &sync2_feat.pNext;
+    VkPhysicalDeviceSynchronization2FeaturesKHR sync2_feat_khr{};
+    if (core_1_3) {
+        sync2_feat.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES;
+        sync2_feat.synchronization2 = VK_TRUE;
+        *next_ptr = &sync2_feat;
+        next_ptr = &sync2_feat.pNext;
+    } else if (caps_.has_synchronization2) {
+        sync2_feat_khr.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES_KHR;
+        sync2_feat_khr.synchronization2 = VK_TRUE;
+        *next_ptr = &sync2_feat_khr;
+        next_ptr = &sync2_feat_khr.pNext;
+    }
 
     VkPhysicalDeviceDescriptorBufferFeaturesEXT desc_buf_feat{};
     if (caps_.has_descriptor_buffer && HasExtension(dev_exts, VK_EXT_DESCRIPTOR_BUFFER_EXTENSION_NAME)) {
