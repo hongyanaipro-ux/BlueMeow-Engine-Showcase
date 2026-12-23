@@ -62,7 +62,11 @@ bool VmaAllocatorPool::Initialize(const VulkanLoader& loader, const VmaPoolConfi
             VmaPoolCreateInfo pool_ci{};
             pool_ci.memoryTypeIndex = mem_type_idx;
             pool_ci.blockSize = 32ull * 1024ull * 1024ull;
-            vmaCreatePool(allocator_, &pool_ci, &persistent_pool_);
+            if (vmaCreatePool(allocator_, &pool_ci, &persistent_pool_) != VK_SUCCESS) {
+                std::fprintf(stderr, "[VmaAllocatorPool] vmaCreatePool(persistent) failed.\n");
+                Shutdown();
+                return false;
+            }
 
             if (config_.streaming_budget_bytes > 0) {
                 pool_ci.blockSize = 32ull * 1024ull * 1024ull;
@@ -71,14 +75,26 @@ bool VmaAllocatorPool::Initialize(const VulkanLoader& loader, const VmaPoolConfi
                     ((config_.streaming_budget_bytes % pool_ci.blockSize) != 0 ? 1ull : 0ull);
                 const VkDeviceSize max_sz = static_cast<VkDeviceSize>(std::numeric_limits<size_t>::max());
                 pool_ci.maxBlockCount = static_cast<size_t>(blocks > max_sz ? max_sz : blocks);
-                vmaCreatePool(allocator_, &pool_ci, &streaming_pool_);
+                if (vmaCreatePool(allocator_, &pool_ci, &streaming_pool_) != VK_SUCCESS) {
+                    std::fprintf(stderr, "[VmaAllocatorPool] vmaCreatePool(streaming) failed.\n");
+                    Shutdown();
+                    return false;
+                }
             }
 
             VmaPoolCreateInfo trans_ci{};
             trans_ci.memoryTypeIndex = mem_type_idx;
             trans_ci.flags = VMA_POOL_CREATE_IGNORE_BUFFER_IMAGE_GRANULARITY_BIT;
             trans_ci.blockSize = config_.transient_block_bytes;
-            vmaCreatePool(allocator_, &trans_ci, &transient_pool_);
+            if (vmaCreatePool(allocator_, &trans_ci, &transient_pool_) != VK_SUCCESS) {
+                std::fprintf(stderr, "[VmaAllocatorPool] vmaCreatePool(transient) failed.\n");
+                Shutdown();
+                return false;
+            }
+        } else {
+            std::fprintf(stderr, "[VmaAllocatorPool] vmaFindMemoryTypeIndexForBufferInfo failed.\n");
+            Shutdown();
+            return false;
         }
     }
 

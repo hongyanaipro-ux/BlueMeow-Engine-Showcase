@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <span>
 #include <type_traits>
 
@@ -29,6 +30,9 @@ public:
     template <typename T>
     [[nodiscard]] std::span<T> AllocateSpan(size_t count) noexcept {
         if (count == 0) {
+            return {};
+        }
+        if (count > std::numeric_limits<size_t>::max() / sizeof(T)) {
             return {};
         }
         constexpr size_t kAlign = alignof(T) > kCacheLineAlignment ? alignof(T) : kCacheLineAlignment;

@@ -48,10 +48,10 @@ public:
         }
         const uint32_t idx = free_head_;
         Slot& slot = slots_[idx];
+        new (static_cast<void*>(slot.storage)) T(std::forward<Args>(args)...);
         free_head_ = slot.next_free;
         slot.alive = true;
         ++active_count_;
-        new (static_cast<void*>(slot.storage)) T(std::forward<Args>(args)...);
         return PoolHandle{idx, slot.generation};
     }
 

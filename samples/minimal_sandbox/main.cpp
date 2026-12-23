@@ -2,21 +2,35 @@
 #include "ai/AudioVisemeAnalyzer.hpp"
 #include "core/MemoryBudgetArbiter.hpp"
 #include "core/memory/FrameLinearAllocator.hpp"
+#include "core/memory/FixedPoolAllocator.hpp"
+#include "core/threading/TopologyScheduler.hpp"
 #include "ui/visionos_glass/VisionOSGlassPhysics.hpp"
 
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <numbers>
 #include <span>
+#include <stdexcept>
 #include <vector>
 
 namespace {
 
 // Minimal mock implementation proving the abstract IWeightStreamReader contract
 // without exposing any proprietary decryption or deswizzling logic.
+struct ThrowingConstructible {
+    static inline int s_attempts = 0;
+    ThrowingConstructible() {
+        if (s_attempts++ == 0) {
+            throw std::runtime_error("expected ctor failure");
+        }
+    }
+};
+
 class MockInMemoryWeightStream final : public bluemeow::engine::IWeightStreamReader {
 public:
     MockInMemoryWeightStream() {
@@ -81,7 +95,68 @@ int main() {
         std::cerr << "[FAIL] FrameLinearAllocator overflow/allocation guard failed.\n";
         return 1;
     }
+    {
+        const auto bad = allocator.AllocateSpan<uint32_t>((std::numeric_limits<size_t>::max() / sizeof(uint32_t)) + 2);
+        if (!bad.empty()) {
+            std::cerr << "[FAIL] FrameLinearAllocator::AllocateSpan accepted overflowing element count.\n";
+            return 1;
+        }
+    }
     std::cout << "[OK] FrameLinearAllocator: aligned 1024B OK, SIZE_MAX overflow rejected.\n";
+
+    // 1b. Verify FixedPoolAllocator strong exception guarantee on throwing constructors
+    {
+        bluemeow::Core::Memory::FixedPoolAllocator<ThrowingConstructible, 4> pool;
+        bool caught = false;
+        try {
+            (void)pool.Allocate();
+        } catch (const std::runtime_error&) {
+            caught = true;
+        }
+        bool ok = caught && pool.ActiveCount() == 0;
+        const auto h = pool.Allocate();
+        ok = ok && h.IsValid() && pool.IsAlive(h) && pool.ActiveCount() == 1;
+        pool.Free(h);
+        ok = ok && pool.ActiveCount() == 0;
+        if (!ok) {
+            std::cerr << "[FAIL] FixedPoolAllocator leaked slot state after throwing constructor.\n";
+            return 1;
+        }
+        std::cout << "[OK] FixedPoolAllocator: throwing constructor leaves pool consistent.\n";
+    }
+
+    // 1c. Verify TaskGraph dependency ordering and exception resilience
+    {
+        bluemeow::Core::Threading::TaskGraph graph(2);
+        std::atomic<int> counter{0};
+        std::atomic<bool> base_done{false};
+        std::atomic<bool> ordering_violation{false};
+        const auto h_throw = graph.Schedule([] { throw std::runtime_error("expected task failure"); });
+        h_throw.Wait();
+        const auto h_base = graph.Schedule([&] {
+            counter.fetch_add(1);
+            base_done.store(true, std::memory_order_release);
+        });
+        constexpr int kDependents = 16;
+        std::vector<bluemeow::Core::Threading::TaskGraph::TaskHandle> handles;
+        handles.reserve(kDependents);
+        for (int i = 0; i < kDependents; ++i) {
+            handles.push_back(graph.Schedule([&] {
+                if (!base_done.load(std::memory_order_acquire)) {
+                    ordering_violation.store(true);
+                }
+                counter.fetch_add(1);
+            }, &h_base));
+        }
+        graph.WaitAll();
+        const bool ok = h_throw.IsReady() && !ordering_violation.load() && counter.load() == 1 + kDependents;
+        if (!ok) {
+            std::cerr << "[FAIL] TaskGraph dependency/exception handling regression (counter="
+                      << counter.load() << ").\n";
+            return 1;
+        }
+        std::cout << "[OK] TaskGraph: dependencies ordered, throwing task contained.\n";
+    }
 
     // 2. Verify Liquid Glass pure-geometry optics & damped spring physics
     float iorR = 0.0f, iorG = 0.0f, iorB = 0.0f;
