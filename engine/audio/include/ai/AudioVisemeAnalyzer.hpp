@@ -72,6 +72,11 @@ private:
     std::vector<float> ring_buffer_;
     size_t write_pos_{0};
 
+    // Preallocated window scratch so FeedPcmChunk performs zero heap allocations for any fft_size;
+    // serializes windowed-frame reuse across concurrent FeedPcmChunk callers (acquired before data_mutex_)
+    std::mutex scratch_mutex_;
+    std::vector<float> window_scratch_;
+
     // Extracted acoustic features
     std::atomic<float> target_open_y_{0.0f};
     std::atomic<float> target_form_{0.0f};
