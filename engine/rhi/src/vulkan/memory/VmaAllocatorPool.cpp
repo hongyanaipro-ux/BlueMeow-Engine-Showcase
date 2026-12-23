@@ -219,13 +219,31 @@ bool VmaAllocatorPool::CreateBuffer(VmaPoolKind pool,
     out_buf.size_bytes = alloc_info.size;
     out_buf.alias_offset = 0;
     out_buf.is_aliased = false;
+    out_buf.pool_kind = pool;
+    if (pool == VmaPoolKind::Streaming && usage == VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE) {
+        VkDeviceSize cur = streaming_used_bytes_.load(std::memory_order_relaxed);
+        for (;;) {
+            if (alloc_info.size > config_.streaming_budget_bytes ||
+                cur > config_.streaming_budget_bytes - alloc_info.size) {
+                vmaDestroyBuffer(allocator_, out_buf.buffer, out_buf.allocation);
+                out_buf = {};
+                return false;
+            }
+            if (streaming_used_bytes_.compare_exchange_weak(
+                    cur, cur + alloc_info.size, std::memory_order_acq_rel, std::memory_order_relaxed)) {
+                break;
+            }
+        }
+    }
     return true;
 }
 
 void VmaAllocatorPool::DestroyBuffer(AllocatedBuffer& buf) {
+    bool was_live = false;
     if (buf.is_aliased) {
         if (buf.buffer != VK_NULL_HANDLE && device_ != VK_NULL_HANDLE) {
             vkDestroyBuffer(device_, buf.buffer, nullptr);
+            was_live = true;
         }
         buf.buffer = VK_NULL_HANDLE;
         buf.allocation = VK_NULL_HANDLE;
@@ -233,20 +251,33 @@ void VmaAllocatorPool::DestroyBuffer(AllocatedBuffer& buf) {
         vmaDestroyBuffer(allocator_, buf.buffer, buf.allocation);
         buf.buffer = VK_NULL_HANDLE;
         buf.allocation = VK_NULL_HANDLE;
+        was_live = true;
+    }
+    if (was_live && !buf.is_aliased && buf.pool_kind == VmaPoolKind::Streaming && buf.size_bytes > 0) {
+        VkDeviceSize cur = streaming_used_bytes_.load(std::memory_order_relaxed);
+        while (cur > 0) {
+            const VkDeviceSize next = (cur > buf.size_bytes) ? (cur - buf.size_bytes) : 0;
+            if (streaming_used_bytes_.compare_exchange_weak(
+                    cur, next, std::memory_order_acq_rel, std::memory_order_relaxed)) {
+                break;
+            }
+        }
     }
     buf.size_bytes = 0;
     buf.alias_offset = 0;
     buf.is_aliased = false;
+    buf.pool_kind = VmaPoolKind::Persistent;
 }
 
 VmaAllocation VmaAllocatorPool::AllocateTransientBackingBlock(VkDeviceSize total_bytes,
-                                                              uint32_t memory_type_bits) {
+                                                              uint32_t memory_type_bits,
+                                                              VkDeviceSize alignment) {
     if (allocator_ == VK_NULL_HANDLE || total_bytes == 0) {
         return VK_NULL_HANDLE;
     }
     VkMemoryRequirements mem_reqs{};
     mem_reqs.size = total_bytes;
-    mem_reqs.alignment = 65536;
+    mem_reqs.alignment = alignment < 65536 ? 65536 : alignment;
     mem_reqs.memoryTypeBits = memory_type_bits;
 
     VmaAllocationCreateInfo ai{};

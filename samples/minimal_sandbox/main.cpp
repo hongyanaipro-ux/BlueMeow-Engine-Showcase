@@ -158,6 +158,30 @@ int main() {
         std::cout << "[OK] TaskGraph: dependencies ordered, throwing task contained.\n";
     }
 
+    // 1d. Verify MemoryBudgetArbiter escalation immediacy, downgrade cooldown and severity ordering
+    {
+        using bluemeow::Core::MemoryBudgetArbiter;
+        using bluemeow::Core::SystemPressureLevel;
+        auto& arb = MemoryBudgetArbiter::Instance();
+        arb.ResetForTesting();
+        arb.ReportPressure(SystemPressureLevel::Critical, 1000);
+        arb.ReportPressure(SystemPressureLevel::Normal, 1001);
+        bool ok = arb.GetPressureLevel() == SystemPressureLevel::Critical;
+        arb.ReportPressure(SystemPressureLevel::Normal, 1000 + 4999);
+        ok = ok && arb.GetPressureLevel() == SystemPressureLevel::Critical;
+        arb.ReportPressure(SystemPressureLevel::Normal, 1000 + 5000);
+        ok = ok && arb.GetPressureLevel() == SystemPressureLevel::Normal;
+        arb.ReportPressure(SystemPressureLevel::ThermalThrottled, 20000);
+        arb.ReportPressure(SystemPressureLevel::Critical, 20001);
+        ok = ok && arb.GetPressureLevel() == SystemPressureLevel::Critical;
+        arb.ResetForTesting();
+        if (!ok) {
+            std::cerr << "[FAIL] MemoryBudgetArbiter hysteresis/severity regression.\n";
+            return 1;
+        }
+        std::cout << "[OK] MemoryBudgetArbiter: immediate escalation, cooldown downgrade, severity order.\n";
+    }
+
     // 2. Verify Liquid Glass pure-geometry optics & damped spring physics
     float iorR = 0.0f, iorG = 0.0f, iorB = 0.0f;
     bluemeow::engine::glass::ComputeCauchyDispersionRGB(1.50f, 0.04f, iorR, iorG, iorB);

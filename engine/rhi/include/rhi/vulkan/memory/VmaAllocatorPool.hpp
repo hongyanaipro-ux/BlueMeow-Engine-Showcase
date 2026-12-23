@@ -80,7 +80,8 @@ public:
 
     /// @brief Allocates a dedicated VkDeviceMemory-backed VmaAllocation block in TransientAliasPool
     ///        of `total_bytes`, then binds aliased images at explicit byte offsets via vmaCreateAliasingImage.
-    [[nodiscard]] VmaAllocation AllocateTransientBackingBlock(VkDeviceSize total_bytes, uint32_t memory_type_bits);
+    [[nodiscard]] VmaAllocation AllocateTransientBackingBlock(VkDeviceSize total_bytes, uint32_t memory_type_bits,
+                                                              VkDeviceSize alignment = 65536);
     void FreeTransientBackingBlock(VmaAllocation& block);
 
     [[nodiscard]] bool CreateAliasedImage(VmaAllocation backing_block,
