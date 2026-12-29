@@ -113,10 +113,13 @@ public:
     void RecordValidationMessage(const char* msg) {
         if (!msg) return;
         std::lock_guard<std::mutex> lock(validation_mutex_);
+        if (validation_messages_.size() >= kMaxValidationMessages) return;
         validation_messages_.emplace_back(msg);
     }
 
 private:
+    static constexpr size_t kMaxValidationMessages = 1000;
+
     [[nodiscard]] DeviceCapabilities ProbePhysicalDevice(VkPhysicalDevice phys) const;
 
     VkInstance instance_{VK_NULL_HANDLE};

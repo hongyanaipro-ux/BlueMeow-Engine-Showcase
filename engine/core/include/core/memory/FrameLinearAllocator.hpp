@@ -29,7 +29,7 @@ public:
 
     /// @brief Allocates a contiguous array of `count` elements of T as a std::span<T>.
     template <typename T>
-    [[nodiscard]] std::span<T> AllocateSpan(size_t count) noexcept {
+    [[nodiscard]] std::span<T> AllocateSpan(size_t count) noexcept(std::is_nothrow_default_constructible_v<T>) {
         static_assert(std::is_trivially_destructible_v<T>,
                       "Reset() is O(1) and cannot run element destructors; T must be trivially destructible.");
         if (count == 0) {
@@ -46,8 +46,16 @@ public:
         }
         if constexpr (!std::is_trivially_default_constructible_v<T>) {
             T* typed = static_cast<T*>(ptr);
-            for (size_t i = 0; i < count; ++i) {
-                new (typed + i) T();
+            size_t constructed = 0;
+            try {
+                for (; constructed < count; ++constructed) {
+                    new (typed + constructed) T();
+                }
+            } catch (...) {
+                for (size_t i = 0; i < constructed; ++i) {
+                    typed[i].~T();
+                }
+                throw;
             }
             return std::span<T>(typed, count);
         } else {

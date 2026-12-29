@@ -74,7 +74,11 @@ void CheckFrameAllocViolation(std::size_t bytes) noexcept {
         std::fprintf(stderr,
                      "[FATAL][FrameAllocGuard] Heap allocation (%zu bytes) invoked inside Engine::TickFrame()!\n",
                      bytes);
+#ifdef NDEBUG
+        std::abort();
+#else
         assert(false && "Dynamic heap allocation is strictly prohibited inside Engine::TickFrame()");
+#endif
     }
 }
 

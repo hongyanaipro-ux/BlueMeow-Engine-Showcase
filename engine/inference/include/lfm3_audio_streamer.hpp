@@ -20,6 +20,7 @@ namespace lfm3_runtime {
 
 // Lock-free SPSC ring buffer for Thread A -> Thread B streaming.
 // Producer-only writes write_idx_; consumer-only writes read_idx_.
+// Requires T to be default-constructible and move-assignable (std::vector<Capacity> pre-allocates).
 template <typename T, size_t Capacity>
 class LockFreeSpscQueue {
     static_assert((Capacity & (Capacity - 1)) == 0, "Capacity must be a power of 2");
