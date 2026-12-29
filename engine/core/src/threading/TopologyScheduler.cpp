@@ -93,9 +93,11 @@ CpuTopologyInfo TopologyProbe::Query() noexcept {
     uint64_t min_freq = UINT64_MAX;
     for (uint32_t i = 0; i < std::min<uint32_t>(info.total_logical_cores, 64u); ++i) {
         std::ifstream f("/sys/devices/system/cpu/cpu" + std::to_string(i) + "/cpufreq/cpuinfo_max_freq");
-        if (f.is_open() && (f >> freqs[i])) {
-            max_freq = std::max(max_freq, freqs[i]);
-            min_freq = std::min(min_freq, freqs[i]);
+        uint64_t freq = 0;
+        if (f.is_open() && (f >> freq) && freq > 0 && freq < 100000000) {
+            freqs[i] = freq;
+            max_freq = std::max(max_freq, freq);
+            min_freq = std::min(min_freq, freq);
         }
     }
     info.has_heterogeneous_cores = (max_freq > min_freq && min_freq != UINT64_MAX);
