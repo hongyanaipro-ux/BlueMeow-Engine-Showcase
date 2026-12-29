@@ -56,6 +56,7 @@ void MemoryBudgetArbiter::ReportPressure(SystemPressureLevel reported, uint64_t 
 }
 
 void MemoryBudgetArbiter::ProbeDesktopMemory(uint64_t now_ms, uint64_t min_interval_ms) noexcept {
+#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
     {
         std::lock_guard<std::mutex> lock(transition_mutex_);
         if (last_probe_ms_ != 0 && now_ms >= last_probe_ms_ && (now_ms - last_probe_ms_) < min_interval_ms) {
@@ -76,7 +77,7 @@ void MemoryBudgetArbiter::ProbeDesktopMemory(uint64_t now_ms, uint64_t min_inter
             detected = SystemPressureLevel::Moderate;
         }
     }
-#elif defined(__linux__) && !defined(__ANDROID__)
+#else
     if (std::FILE* fp = std::fopen("/proc/meminfo", "r")) {
         char line[128]{};
         uint64_t total_kb = 0;
@@ -109,6 +110,10 @@ void MemoryBudgetArbiter::ProbeDesktopMemory(uint64_t now_ms, uint64_t min_inter
     }
 #endif
     ReportPressure(detected, now_ms);
+#else
+    (void)now_ms;
+    (void)min_interval_ms;
+#endif
 }
 
 void MemoryBudgetArbiter::ForcePressureLevelForTesting(SystemPressureLevel level, uint64_t now_ms) noexcept {

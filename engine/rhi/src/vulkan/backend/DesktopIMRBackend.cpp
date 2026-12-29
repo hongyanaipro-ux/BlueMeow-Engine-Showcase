@@ -88,8 +88,7 @@ void DesktopIMRBackend::BindPipelineAndResources(VkCommandBuffer cmd, const Reso
         VkDescriptorBufferBindingInfoEXT binding_info{};
         binding_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_BUFFER_BINDING_INFO_EXT;
         binding_info.address = desc.descriptor_buffer_addr;
-        binding_info.usage = VK_BUFFER_USAGE_RESOURCE_DESCRIPTOR_BUFFER_BIT_EXT |
-                             VK_BUFFER_USAGE_SAMPLER_DESCRIPTOR_BUFFER_BIT_EXT;
+        binding_info.usage = desc.descriptor_buffer_usage;
         vkCmdBindDescriptorBuffersEXT(cmd, 1, &binding_info);
         vkCmdSetDescriptorBufferOffsetsEXT(
             cmd,

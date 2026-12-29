@@ -174,9 +174,11 @@ TaskGraph::TaskGraph(uint32_t worker_count)
 }
 
 TaskGraph::~TaskGraph() {
-    WaitAll();
+    // Stop first so workers drain every queued task even when a dependency will
+    // never complete; otherwise WaitAll() can block forever and the dtor hangs.
     stop_.store(true, std::memory_order_release);
     wake_cv_.notify_all();
+    WaitAll();
     for (auto& t : workers_) {
         if (t.joinable()) {
             t.join();
@@ -191,9 +193,15 @@ TaskGraph::TaskHandle TaskGraph::Schedule(std::function<void()> fn, const TaskHa
     const uint32_t idx = rr_cursor_.fetch_add(1, std::memory_order_relaxed) %
                          static_cast<uint32_t>(queues_.size());
     pending_tasks_.fetch_add(1, std::memory_order_relaxed);
-    {
+    try {
         std::lock_guard<std::mutex> lk(*queue_mutexes_[idx]);
         queues_[idx].push_back(std::move(item));
+    } catch (...) {
+        if (pending_tasks_.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+            std::lock_guard<std::mutex> lk(wait_all_mtx_);
+            wait_all_cv_.notify_all();
+        }
+        throw;
     }
     wake_cv_.notify_one();
     return TaskHandle{done};

@@ -22,6 +22,21 @@ cmake --build build --config Release -j
 .\build\Release\minimal_sandbox.exe
 ```
 
+### Optional: frame-allocation guard
+
+```powershell
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DBLUEMEOW_ENABLE_FRAME_ALLOC_GUARD=ON
+cmake --build build --config Debug -j
+```
+
+The guard replaces global `operator new`/`delete` and asserts on heap allocations inside
+`ScopedFrameAllocGuard` scopes. It is built as a separate object library
+(`bluemeow_frame_alloc_guard`) so the replacements are always linked into the final binary.
+
+> `engine/rhi/` and `engine/inference/` are reference code and are **not** part of the default
+> build. The RHI additionally requires `volk`, `Vulkan-Headers`, and `VulkanMemoryAllocator`
+> on your include path (see `engine/inference/README.md` for the inference headers).
+
 ## CI & Security Gate
 Every push and pull request runs `.github/workflows/security_and_build.yml`:
 1. `gitleaks` secret scanning.

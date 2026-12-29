@@ -1,6 +1,8 @@
 #include "rhi/vulkan/backend/MobileTBDRBackend.hpp"
 #include "rhi/vulkan/backend/DesktopIMRBackend.hpp"
 
+#include <cstdio>
+
 namespace bluemeow::Rhi::Vulkan {
 
 bool MobileTBDRBackend::Initialize(const VulkanLoader& loader) {
@@ -213,11 +215,22 @@ void MobileTBDRBackend::BindPipelineAndResources(VkCommandBuffer cmd, const Reso
 void MobileTBDRBackend::DrawIndexedIndirectBatch(VkCommandBuffer cmd,
                                                  VkBuffer indirect_buffer,
                                                  VkDeviceSize indirect_offset,
-                                                 VkBuffer,
-                                                 VkDeviceSize,
+                                                 VkBuffer count_buffer,
+                                                 VkDeviceSize count_offset,
                                                  uint32_t max_draw_count,
                                                  uint32_t stride) {
-    if (vkCmdDrawIndexedIndirect) {
+    if (vkCmdDrawIndexedIndirectCount) {
+        vkCmdDrawIndexedIndirectCount(
+            cmd, indirect_buffer, indirect_offset, count_buffer, count_offset, max_draw_count, stride);
+    } else if (vkCmdDrawIndexedIndirectCountKHR) {
+        vkCmdDrawIndexedIndirectCountKHR(
+            cmd, indirect_buffer, indirect_offset, count_buffer, count_offset, max_draw_count, stride);
+    } else if (count_buffer != VK_NULL_HANDLE) {
+        // Without a count command the draw count cannot be read on-device; drawing
+        // max_draw_count records could read past the indirect buffer.
+        std::fprintf(stderr,
+                     "[MobileTBDRBackend] vkCmdDrawIndexedIndirectCount unavailable; skipping indirect batch draw.\n");
+    } else if (vkCmdDrawIndexedIndirect) {
         vkCmdDrawIndexedIndirect(cmd, indirect_buffer, indirect_offset, max_draw_count, stride);
     }
 }
