@@ -106,6 +106,8 @@ void AudioVisemeAnalyzer::ComputeFftAndVowels(std::span<const float> windowed_sa
         // Silence / background noise
         target_open_y_ = 0.0f;
         target_form_ = 0.0f;
+        std::lock_guard<std::mutex> lock(data_mutex_);
+        vowels_ = VowelProbabilities{};
         return;
     }
 

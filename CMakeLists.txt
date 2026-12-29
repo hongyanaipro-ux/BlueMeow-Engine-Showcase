@@ -1,23 +1,25 @@
 cmake_minimum_required(VERSION 3.28)
 project(BlueMeowEngineShowcase LANGUAGES CXX)
 
-if (MSVC OR ANDROID)
-    set(CMAKE_CXX_STANDARD 23)
-else()
-    set(CMAKE_CXX_STANDARD 23)
-endif()
+set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+
+option(BLUEMEOW_ENABLE_FRAME_ALLOC_GUARD
+       "Interpose global operator new/delete to assert on heap allocations inside frame guards" OFF)
 
 # ---------------------------------------------------------------------------
 # Core Memory & Heterogeneous Threading Library (zero external dependencies)
 # ---------------------------------------------------------------------------
-add_library(bluemeow_showcase_core STATIC
+set(BLUEMEOW_CORE_SOURCES
     engine/core/src/MemoryBudgetArbiter.cpp
     engine/core/src/memory/FrameLinearAllocator.cpp
-    engine/core/src/memory/FrameAllocGuard.cpp
     engine/core/src/threading/TopologyScheduler.cpp
 )
+if (NOT BLUEMEOW_ENABLE_FRAME_ALLOC_GUARD)
+    list(APPEND BLUEMEOW_CORE_SOURCES engine/core/src/memory/FrameAllocGuard.cpp)
+endif()
+add_library(bluemeow_showcase_core STATIC ${BLUEMEOW_CORE_SOURCES})
 target_include_directories(bluemeow_showcase_core
     PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/engine/include
@@ -30,6 +32,25 @@ elseif (ANDROID)
     target_compile_options(bluemeow_showcase_core PRIVATE -Wall -Wextra -Werror -std=c++23 -fPIC)
 else()
     target_compile_options(bluemeow_showcase_core PRIVATE -Wall -Wextra -Werror -std=c++23)
+endif()
+
+if (BLUEMEOW_ENABLE_FRAME_ALLOC_GUARD)
+    # The global operator new/delete replacements only interpose when their object
+    # file is linked into the final binary; inside a static library they are never
+    # pulled in unless a guard symbol is referenced, silently disabling the guard.
+    add_library(bluemeow_frame_alloc_guard OBJECT engine/core/src/memory/FrameAllocGuard.cpp)
+    target_include_directories(bluemeow_frame_alloc_guard
+        PUBLIC
+            ${CMAKE_CURRENT_SOURCE_DIR}/engine/core/include
+    )
+    target_compile_definitions(bluemeow_frame_alloc_guard PRIVATE ENABLE_FRAME_ALLOC_GUARD=1)
+    if (MSVC)
+        target_compile_options(bluemeow_frame_alloc_guard PRIVATE /W4 /WX /permissive- /utf-8)
+    elseif (ANDROID)
+        target_compile_options(bluemeow_frame_alloc_guard PRIVATE -Wall -Wextra -Werror -std=c++23 -fPIC)
+    else()
+        target_compile_options(bluemeow_frame_alloc_guard PRIVATE -Wall -Wextra -Werror -std=c++23)
+    endif()
 endif()
 
 # ---------------------------------------------------------------------------
@@ -83,6 +104,9 @@ if (NOT ANDROID)
             bluemeow_showcase_glass
             bluemeow_showcase_audio
     )
+    if (BLUEMEOW_ENABLE_FRAME_ALLOC_GUARD)
+        target_link_libraries(minimal_sandbox PRIVATE bluemeow_frame_alloc_guard)
+    endif()
     if (MSVC)
         target_compile_options(minimal_sandbox PRIVATE /W4 /permissive- /utf-8 /std:c++latest)
         target_compile_definitions(minimal_sandbox PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)

@@ -92,12 +92,15 @@ public:
     void Reset();
 
     [[nodiscard]] RgTextureHandle CreateTransientTexture(const RgTextureDesc& desc);
+    // initial_usage must describe the image's actual current layout: the first
+    // synthesized barrier transitions from it, and Undefined would discard the
+    // imported image's contents.
     [[nodiscard]] RgTextureHandle ImportExternalTexture(const std::string& name,
                                                         VkImage image,
                                                         VkImageView view,
                                                         VkFormat format,
                                                         VkExtent2D extent,
-                                                        ResourceUsage initial_usage = ResourceUsage::Undefined);
+                                                        ResourceUsage initial_usage);
 
     void MarkOutput(RgTextureHandle texture);
 
