@@ -91,6 +91,7 @@ bool VulkanLoader::InitializeInstance(const LoaderConfig& config) {
 
     std::vector<const char*> enabled_layers;
     bool use_debug_utils = false;
+    bool use_validation_features = false;
     if (config.enable_validation) {
         uint32_t layer_count = 0;
         vkEnumerateInstanceLayerProperties(&layer_count, nullptr);
@@ -109,6 +110,11 @@ bool VulkanLoader::InitializeInstance(const LoaderConfig& config) {
             enabled_exts.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
             use_debug_utils = true;
         }
+        if (validation_active_ && config.enable_sync_validation &&
+            HasExtension(avail_exts, VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME)) {
+            enabled_exts.push_back(VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME);
+            use_validation_features = true;
+        }
     }
 
     VkInstanceCreateInfo ci{};
@@ -121,7 +127,7 @@ bool VulkanLoader::InitializeInstance(const LoaderConfig& config) {
 
     VkValidationFeaturesEXT val_features{};
     VkValidationFeatureEnableEXT sync_enable = VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT;
-    if (validation_active_ && config.enable_sync_validation) {
+    if (use_validation_features) {
         val_features.sType = VK_STRUCTURE_TYPE_VALIDATION_FEATURES_EXT;
         val_features.enabledValidationFeatureCount = 1;
         val_features.pEnabledValidationFeatures = &sync_enable;
@@ -438,6 +444,11 @@ bool VulkanLoader::InitializeDevice(VkSurfaceKHR surface,
         caps_.has_descriptor_buffer = desc_buf_feat.descriptorBuffer == VK_TRUE;
         caps_.has_dynamic_rendering_local_read = local_read_feat.dynamicRenderingLocalRead == VK_TRUE;
         selected_tier_ = caps_.SelectOptimalTier();
+    }
+
+    if (!forced_caps_override && !caps_.MeetsBaseline()) {
+        std::fprintf(stderr, "[VulkanLoader] Selected GPU does not support the required features.\n");
+        return false;
     }
 
     VkDeviceCreateInfo dev_ci{};

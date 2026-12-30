@@ -13,6 +13,7 @@
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <memory>
 #include <numbers>
 #include <span>
 #include <stdexcept>
@@ -158,6 +159,25 @@ int main() {
         std::cout << "[OK] TaskGraph: dependencies ordered, throwing task contained.\n";
     }
 
+    {
+        bluemeow::Core::Threading::TaskGraph graph(1);
+        auto gate = std::make_shared<std::atomic<bool>>(false);
+        bluemeow::Core::Threading::TaskGraph::TaskHandle gate_handle{gate};
+        std::atomic<bool> ordering_violation{false};
+        (void)graph.Schedule([&] {
+            if (!gate->load(std::memory_order_acquire)) {
+                ordering_violation.store(true);
+            }
+        }, &gate_handle);
+        (void)graph.Schedule([&] { gate->store(true, std::memory_order_release); });
+        graph.WaitAll();
+        if (ordering_violation.load()) {
+            std::cerr << "[FAIL] TaskGraph single-worker dependency ordering regressed.\n";
+            return 1;
+        }
+        std::cout << "[OK] TaskGraph: single-worker dependency requeue makes progress.\n";
+    }
+
     // 1d. Verify MemoryBudgetArbiter escalation immediacy, downgrade cooldown and severity ordering
     {
         using bluemeow::Core::MemoryBudgetArbiter;
@@ -190,6 +210,16 @@ int main() {
     std::cout << std::fixed << std::setprecision(4)
               << "[OK] LiquidGlass optics: Cauchy IOR=(" << iorR << ", " << iorG << ", " << iorB
               << "), center SDF=" << sdf << "\n";
+
+    {
+        bluemeow::engine::glass::LiquidGlassFSM fsm;
+        fsm.Tick(std::numeric_limits<float>::quiet_NaN());
+        if (!std::isfinite(fsm.GetZOffsetMm()) || !std::isfinite(fsm.GetDragOffsetPx().x)) {
+            std::cerr << "[FAIL] LiquidGlassFSM::Tick accepted a non-finite delta time.\n";
+            return 1;
+        }
+        std::cout << "[OK] LiquidGlassFSM: non-finite delta time rejected.\n";
+    }
 
     // 3. Verify 60 FPS AudioVisemeAnalyzer with synthetic 440Hz sine wave
     bluemeow::engine::audio::AudioVisemeAnalyzer viseme(24000, 512);

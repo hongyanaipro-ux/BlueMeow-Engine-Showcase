@@ -723,7 +723,7 @@ void LiquidGlassFSM::DispatchEvent(const PointerEvent& ev) {
 }
 
 void LiquidGlassFSM::Tick(float dtSec) {
-    const float dt = std::max(dtSec, 0.0f);
+    const float dt = std::isfinite(dtSec) ? std::max(dtSec, 0.0f) : 0.0f;
     if (state_ == InteractionState::Disabled) {
         RefreshImmediateTargets();
         return;

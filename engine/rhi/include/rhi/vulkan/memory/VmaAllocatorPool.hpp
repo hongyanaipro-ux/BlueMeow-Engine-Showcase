@@ -51,6 +51,7 @@ struct AllocatedBuffer {
     VkDeviceSize size_bytes{0};
     VkDeviceSize alias_offset{0};
     bool is_aliased{false};
+    bool streaming_accounted{false};
     VmaPoolKind pool_kind{VmaPoolKind::Persistent};
 };
 

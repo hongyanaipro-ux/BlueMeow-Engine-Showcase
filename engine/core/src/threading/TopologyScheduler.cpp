@@ -43,7 +43,7 @@ CpuTopologyInfo TopologyProbe::Query() noexcept {
             while (offset + kExHeaderSize <= len) {
                 auto* rec = reinterpret_cast<PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(buf.data() + offset);
                 const size_t rec_size = rec->Size;
-                if (rec_size < kExHeaderSize || rec_size > len - offset || rec_size == 0) {
+                if (rec_size < kExHeaderSize || rec_size > len - offset) {
                     break;
                 }
                 if (rec->Relationship == RelationProcessorCore && rec_size >= kProcessorRecSize) {
@@ -58,7 +58,7 @@ CpuTopologyInfo TopologyProbe::Query() noexcept {
             while (offset + kExHeaderSize <= len) {
                 auto* rec = reinterpret_cast<PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(buf.data() + offset);
                 const size_t rec_size = rec->Size;
-                if (rec_size < kExHeaderSize || rec_size > len - offset || rec_size == 0) {
+                if (rec_size < kExHeaderSize || rec_size > len - offset) {
                     break;
                 }
                 if (rec->Relationship == RelationProcessorCore && rec_size >= kProcessorRecSize &&
@@ -99,8 +99,6 @@ CpuTopologyInfo TopologyProbe::Query() noexcept {
         }
     }
     info.has_heterogeneous_cores = (max_freq > min_freq && min_freq != UINT64_MAX);
-    // Note: uint64_t masks can only represent 64 cores. Systems with more cores
-    // will have additional cores excluded from affinity pinning.
     for (uint32_t i = 0; i < std::min<uint32_t>(info.total_logical_cores, 64u); ++i) {
         if (!info.has_heterogeneous_cores || freqs[i] >= (max_freq * 85) / 100) {
             info.performance_core_mask |= (1ULL << i);
@@ -168,8 +166,19 @@ TaskGraph::TaskGraph(uint32_t worker_count)
     for (uint32_t i = 0; i < count; ++i) {
         queue_mutexes_.push_back(std::make_unique<std::mutex>());
     }
-    for (uint32_t i = 0; i < count; ++i) {
-        workers_.emplace_back([this, i]() { WorkerLoop(i); });
+    try {
+        for (uint32_t i = 0; i < count; ++i) {
+            workers_.emplace_back([this, i]() { WorkerLoop(i); });
+        }
+    } catch (...) {
+        stop_.store(true, std::memory_order_release);
+        wake_cv_.notify_all();
+        for (auto& t : workers_) {
+            if (t.joinable()) {
+                t.join();
+            }
+        }
+        throw;
     }
 }
 
@@ -239,12 +248,13 @@ void TaskGraph::WorkerLoop(uint32_t worker_idx) {
     while (true) {
         TaskItem item{};
         if (TryPopLocalOrSteal(worker_idx, item)) {
-            if (item.dep && !item.dep->load(std::memory_order_acquire) && !stop_.load(std::memory_order_acquire)) {
-                // Dependency not yet complete: block briefly on the flag instead of
-                // busy-requeueing. During shutdown we run anyway so WaitAll() drains.
-                while (!item.dep->load(std::memory_order_acquire) && !stop_.load(std::memory_order_acquire)) {
-                    std::this_thread::sleep_for(std::chrono::microseconds(100));
+            if (item.dep && !item.dep->load(std::memory_order_acquire) && !stop_.load(std::memory_order_relaxed)) {
+                {
+                    std::lock_guard<std::mutex> lk(*queue_mutexes_[worker_idx]);
+                    queues_[worker_idx].push_back(std::move(item));
                 }
+                std::this_thread::sleep_for(std::chrono::microseconds(100));
+                continue;
             }
             try {
                 if (item.fn) {
@@ -269,7 +279,7 @@ void TaskGraph::WorkerLoop(uint32_t worker_idx) {
         }
         std::unique_lock<std::mutex> lk(wake_mtx_);
         wake_cv_.wait_for(lk, std::chrono::milliseconds(1), [this]() {
-            return stop_.load(std::memory_order_acquire) || pending_tasks_.load(std::memory_order_acquire) > 0;
+            return stop_.load(std::memory_order_acquire);
         });
     }
 }

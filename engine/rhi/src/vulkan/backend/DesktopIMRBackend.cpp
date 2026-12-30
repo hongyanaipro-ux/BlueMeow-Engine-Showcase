@@ -1,6 +1,7 @@
 #include "rhi/vulkan/backend/DesktopIMRBackend.hpp"
 
 #include <array>
+#include <cstdio>
 
 namespace bluemeow::Rhi::Vulkan {
 
@@ -116,6 +117,9 @@ void DesktopIMRBackend::DrawIndexedIndirectBatch(VkCommandBuffer cmd,
     } else if (vkCmdDrawIndexedIndirectCountKHR) {
         vkCmdDrawIndexedIndirectCountKHR(
             cmd, indirect_buffer, indirect_offset, count_buffer, count_offset, max_draw_count, stride);
+    } else if (count_buffer != VK_NULL_HANDLE) {
+        std::fprintf(stderr,
+                     "[DesktopIMRBackend] vkCmdDrawIndexedIndirectCount unavailable; skipping indirect batch draw.\n");
     } else if (vkCmdDrawIndexedIndirect) {
         vkCmdDrawIndexedIndirect(cmd, indirect_buffer, indirect_offset, max_draw_count, stride);
     }
