@@ -166,8 +166,19 @@ TaskGraph::TaskGraph(uint32_t worker_count)
     for (uint32_t i = 0; i < count; ++i) {
         queue_mutexes_.push_back(std::make_unique<std::mutex>());
     }
-    for (uint32_t i = 0; i < count; ++i) {
-        workers_.emplace_back([this, i]() { WorkerLoop(i); });
+    try {
+        for (uint32_t i = 0; i < count; ++i) {
+            workers_.emplace_back([this, i]() { WorkerLoop(i); });
+        }
+    } catch (...) {
+        stop_.store(true, std::memory_order_release);
+        wake_cv_.notify_all();
+        for (auto& t : workers_) {
+            if (t.joinable()) {
+                t.join();
+            }
+        }
+        throw;
     }
 }
 
@@ -242,7 +253,7 @@ void TaskGraph::WorkerLoop(uint32_t worker_idx) {
                     std::lock_guard<std::mutex> lk(*queue_mutexes_[worker_idx]);
                     queues_[worker_idx].push_back(std::move(item));
                 }
-                std::this_thread::yield();
+                std::this_thread::sleep_for(std::chrono::microseconds(100));
                 continue;
             }
             try {
@@ -268,7 +279,7 @@ void TaskGraph::WorkerLoop(uint32_t worker_idx) {
         }
         std::unique_lock<std::mutex> lk(wake_mtx_);
         wake_cv_.wait_for(lk, std::chrono::milliseconds(1), [this]() {
-            return stop_.load(std::memory_order_acquire) || pending_tasks_.load(std::memory_order_acquire) > 0;
+            return stop_.load(std::memory_order_acquire);
         });
     }
 }

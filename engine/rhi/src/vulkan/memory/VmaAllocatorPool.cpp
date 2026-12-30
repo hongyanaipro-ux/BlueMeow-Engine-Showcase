@@ -211,6 +211,7 @@ bool VmaAllocatorPool::CreateBuffer(VmaPoolKind pool,
     out_buf.size_bytes = alloc_info.size;
     out_buf.alias_offset = 0;
     out_buf.is_aliased = false;
+    out_buf.streaming_accounted = false;
     out_buf.pool_kind = pool;
     if (pool == VmaPoolKind::Streaming && usage == VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE) {
         VkDeviceSize cur = streaming_used_bytes_.load(std::memory_order_relaxed);
@@ -226,6 +227,7 @@ bool VmaAllocatorPool::CreateBuffer(VmaPoolKind pool,
                 break;
             }
         }
+        out_buf.streaming_accounted = true;
     }
     return true;
 }
@@ -245,7 +247,7 @@ void VmaAllocatorPool::DestroyBuffer(AllocatedBuffer& buf) {
         buf.allocation = VK_NULL_HANDLE;
         was_live = true;
     }
-    if (was_live && !buf.is_aliased && buf.pool_kind == VmaPoolKind::Streaming && buf.size_bytes > 0) {
+    if (was_live && buf.streaming_accounted && buf.size_bytes > 0) {
         VkDeviceSize cur = streaming_used_bytes_.load(std::memory_order_relaxed);
         while (cur > 0) {
             const VkDeviceSize next = (cur > buf.size_bytes) ? (cur - buf.size_bytes) : 0;
@@ -258,6 +260,7 @@ void VmaAllocatorPool::DestroyBuffer(AllocatedBuffer& buf) {
     buf.size_bytes = 0;
     buf.alias_offset = 0;
     buf.is_aliased = false;
+    buf.streaming_accounted = false;
     buf.pool_kind = VmaPoolKind::Persistent;
 }
 
